@@ -1,0 +1,163 @@
+package io.github.sagawebengineer.foyer
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.launch
+import kotlin.time.Duration
+
+internal sealed interface RoomCommand<D, C, E> {
+    data class Join<D, C, E>(
+        val member: Member<D>,
+        val outbound: SendChannel<E>,
+        val accepted: CompletableDeferred<Boolean>,
+    ) : RoomCommand<D, C, E>
+
+    data class Message<D, C, E>(
+        val memberId: MemberId,
+        val message: C,
+    ) : RoomCommand<D, C, E>
+
+    data class Leave<D, C, E>(
+        val memberId: MemberId,
+    ) : RoomCommand<D, C, E>
+
+    data class Timeout<D, C, E>(
+        val phaseId: Long,
+    ) : RoomCommand<D, C, E>
+}
+
+/**
+ * 1 つの部屋 = 1 つのコルーチン。
+ *
+ * 名簿・送信先・タイマーはこのクラスが単独で所有し、外部からは [Channel] 経由でしか触れない。
+ * コマンドが直列に処理されるので、ロックも `@Volatile` も要らない。
+ *
+ * 部屋は自分専用の [CoroutineScope] を持つ。親は `Matchmaker` のスコープなので、
+ * 上位を cancel すれば全部屋が畳まれ、部屋を閉じればタイマーが子として自動的に止まる。
+ */
+public class Room<D, C, E> internal constructor(
+    parentScope: CoroutineScope,
+    private val handler: RoomHandler<D, C, E>,
+    private val timeSource: () -> Long,
+) {
+    private val scope =
+        CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
+    private val commands = Channel<RoomCommand<D, C, E>>(Channel.UNLIMITED)
+    private val roster = mutableListOf<Member<D>>()
+    private val outbounds = mutableMapOf<MemberId, SendChannel<E>>()
+    private var timer: Job? = null
+    private var phaseId = 0L
+
+    init {
+        // Actor を起動する前にハンドラへ context を渡す。
+        // launch はディスパッチされるだけで即座には走らないが、順序を明示しておく
+        handler.context = Context()
+        scope.launch { runActor() }
+    }
+
+    /** 部屋のスコープの Job。`Matchmaker` が `invokeOnCompletion` で終了を受け取る。 */
+    internal val job: Job
+        get() = checkNotNull(scope.coroutineContext[Job])
+
+    /** クライアントからのメッセージを積む。部屋が閉じていれば false。 */
+    public fun submit(
+        memberId: MemberId,
+        message: C,
+    ): Boolean = commands.trySend(RoomCommand.Message(memberId, message)).isSuccess
+
+    /** 退室を積む。冪等。部屋が閉じていれば false。 */
+    public fun leave(memberId: MemberId): Boolean =
+        commands.trySend(RoomCommand.Leave(memberId)).isSuccess
+
+    internal fun offerJoin(
+        member: Member<D>,
+        outbound: SendChannel<E>,
+        accepted: CompletableDeferred<Boolean>,
+    ): Boolean = commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess
+
+    private suspend fun runActor() {
+        for (command in commands) {
+            handle(command)
+        }
+    }
+
+    private fun handle(command: RoomCommand<D, C, E>) {
+        when (command) {
+            is RoomCommand.Join -> handleJoin(command)
+            is RoomCommand.Message -> handleMessage(command)
+            is RoomCommand.Leave -> handleLeave(command)
+            is RoomCommand.Timeout -> handleTimeout(command)
+        }
+    }
+
+    private fun handleJoin(command: RoomCommand.Join<D, C, E>) {
+        if (!handler.accepts()) {
+            command.accepted.complete(false)
+            return
+        }
+
+        // 名簿を先に更新してから onJoin を呼ぶ。ハンドラから見て members に本人が含まれるようにするため
+        roster += command.member
+        outbounds[command.member.id] = command.outbound
+        command.accepted.complete(true)
+        handler.onJoin(command.member)
+    }
+
+    private fun handleMessage(command: RoomCommand.Message<D, C, E>) {
+        val member = roster.firstOrNull { it.id == command.memberId } ?: return
+        handler.onMessage(member, command.message)
+    }
+
+    private fun handleLeave(command: RoomCommand.Leave<D, C, E>) {
+        // 名簿にいなければ何もしない。切断検知と ktor 側の finally から二重に届くため冪等にする
+        val member = roster.firstOrNull { it.id == command.memberId } ?: return
+
+        roster.remove(member)
+        outbounds.remove(member.id)?.close()
+        handler.onLeave(member)
+    }
+
+    private fun handleTimeout(command: RoomCommand.Timeout<D, C, E>) {
+        if (command.phaseId != phaseId) return
+        handler.onTimeout()
+    }
+
+    private inner class Context : RoomContext<D, E> {
+        override val members: List<Member<D>>
+            get() = roster.toList()
+
+        override fun broadcast(event: E): Unit = broadcast(event) { true }
+
+        override fun broadcast(
+            event: E,
+            to: (Member<D>) -> Boolean,
+        ) {
+            for (member in roster.toList()) {
+                if (to(member)) deliver(member.id, event)
+            }
+        }
+
+        override fun send(
+            memberId: MemberId,
+            event: E,
+        ): Unit = deliver(memberId, event)
+
+        override fun scheduleTimeout(duration: Duration): Unit = TODO("Task 4")
+
+        override fun cancelTimeout(): Unit = TODO("Task 4")
+
+        override fun closeRoom(): Unit = TODO("Task 5")
+
+        override fun now(): Long = timeSource()
+    }
+
+    private fun deliver(
+        memberId: MemberId,
+        event: E,
+    ) {
+        TODO("Task 3")
+    }
+}
