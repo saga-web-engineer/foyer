@@ -3,6 +3,7 @@ package io.github.sagawebengineer.foyer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.delay
@@ -51,6 +52,7 @@ public class Room<D, C, E> internal constructor(
     private val outbounds = mutableMapOf<MemberId, SendChannel<E>>()
     private var timer: Job? = null
     private var phaseId = 0L
+    private var closed = false
 
     init {
         // Actor を起動する前にハンドラへ context を渡す。
@@ -80,8 +82,30 @@ public class Room<D, C, E> internal constructor(
     ): Boolean = commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess
 
     private suspend fun runActor() {
-        for (command in commands) {
-            handle(command)
+        try {
+            for (command in commands) {
+                handle(command)
+                // closeRoom() は Channel を閉じるだけなので、閉じる指示が出た時点で既に
+                // Channel に積まれていたコマンドまで通常どおり処理されてしまう。
+                // 「閉じた後は誰も受け付けない」を守るため、ここで自分から反復を打ち切る
+                if (closed) break
+            }
+        } finally {
+            // どんな理由で Actor が終わってもここを通す。ハンドラが例外を投げた場合も含む。
+            // 閉じ忘れると Matchmaker が死んだ部屋に割り当てを試み、accepted.await() から戻れなくなる
+            commands.close()
+            // close() 後は trySend が失敗するので、drain した後に Join は入り込まない
+            while (true) {
+                val pending = commands.tryReceive().getOrNull() ?: break
+                if (pending is RoomCommand.Join) pending.accepted.complete(false)
+            }
+            // 送信 Channel を閉じることが、ktor 側で WebSocket を閉じる合図になる
+            outbounds.values.forEach { it.close() }
+            outbounds.clear()
+            roster.clear()
+            // 予約中のタイマーは子コルーチンなのでここで一緒に止まる。
+            // これをしないと job が完了せず、Matchmaker が部屋を掃除できない
+            scope.cancel()
         }
     }
 
@@ -170,7 +194,12 @@ public class Room<D, C, E> internal constructor(
             timer = null
         }
 
-        override fun closeRoom(): Unit = TODO("Task 5")
+        override fun closeRoom() {
+            // フラグを立てて runActor の反復を打ち切らせたうえで Channel も閉じる。
+            // for ループが終わって finally が後始末をする
+            closed = true
+            commands.close()
+        }
 
         override fun now(): Long = timeSource()
     }
