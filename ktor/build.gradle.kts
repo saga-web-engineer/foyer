@@ -4,6 +4,10 @@ dependencies {
     api(project(":core"))
     implementation(ktorLibs.server.core)
     implementation(ktorLibs.server.websockets)
+    // WebsocketConverterNotFoundException を名指しで捕まえるため。
+    // io.ktor:ktor-serialization は WebsocketContentConverter を定義する基盤モジュールで、
+    // kotlinx-serialization には依存しない（依存するのは ktor-serialization-kotlinx 系列）
+    implementation(ktorLibs.serialization)
 
     testImplementation(kotlin("test"))
     testImplementation(ktorLibs.server.testHost)

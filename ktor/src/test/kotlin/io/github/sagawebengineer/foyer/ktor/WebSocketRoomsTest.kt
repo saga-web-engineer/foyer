@@ -10,11 +10,14 @@ import io.ktor.server.application.install
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.ktor.server.websocket.WebSockets
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 private class EchoRoom : RoomHandler<String, String, String>() {
@@ -120,6 +123,33 @@ class WebSocketRoomsTest {
                 outgoing.send(Frame.Text("まだ生きてる"))
                 assertEquals("たろう:まだ生きてる", (incoming.receive() as Frame.Text).readText())
                 close()
+            }
+        }
+
+    @Test
+    fun `contentConverter が未設定だと busy loop にならず速やかに接続が閉じる`() =
+        testApplication {
+            application {
+                // わざと contentConverter を設定しない
+                install(WebSockets)
+                val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
+                routing {
+                    webSocketRooms("/game", matchmaker) {
+                        identify { call -> call.request.queryParameters["nickname"] }
+                    }
+                }
+            }
+            val client = createClient { install(ClientWebSockets) }
+
+            // 修正前は receiveDeserialized が suspend せずに例外を投げ続け、
+            // catch (_: Exception) { continue } が無限に回る CPU busy loop になっていた。
+            // 5 秒以内に閉じなければここでタイムアウトして落ちる
+            withTimeout(5_000) {
+                client.webSocket("/game?nickname=たろう") {
+                    val reason = closeReason.await()
+                    assertEquals(CloseReason.Codes.INTERNAL_ERROR.code, reason?.code)
+                    assertTrue(reason?.message?.contains("contentConverter") == true)
+                }
             }
         }
 
