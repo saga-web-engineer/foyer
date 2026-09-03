@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
 
@@ -145,9 +146,25 @@ public class Room<D, C, E> internal constructor(
             event: E,
         ): Unit = deliver(memberId, event)
 
-        override fun scheduleTimeout(duration: Duration): Unit = TODO("Task 4")
+        override fun scheduleTimeout(duration: Duration) {
+            timer?.cancel()
+            // 発火済みで Channel に積まれた Timeout は cancel では取り消せないので、
+            // 世代番号を進めて陳腐化させる
+            phaseId += 1
+            val scheduledPhaseId = phaseId
+            timer =
+                scope.launch {
+                    delay(duration)
+                    // 部屋が閉じた後に発火しても例外にしない。閉じた Channel への trySend は静かに失敗する
+                    commands.trySend(RoomCommand.Timeout(scheduledPhaseId))
+                }
+        }
 
-        override fun cancelTimeout(): Unit = TODO("Task 4")
+        override fun cancelTimeout() {
+            timer?.cancel()
+            phaseId += 1
+            timer = null
+        }
 
         override fun closeRoom(): Unit = TODO("Task 5")
 
