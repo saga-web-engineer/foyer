@@ -158,6 +158,14 @@ public class Room<D, C, E> internal constructor(
         memberId: MemberId,
         event: E,
     ) {
-        TODO("Task 3")
+        val outbound = outbounds[memberId] ?: return
+        if (outbound.trySend(event).isSuccess) return
+
+        // 送れない = 相手が閉じたか、OverflowPolicy.Disconnect でバッファが溢れたか。
+        // どちらも「この接続はもう使えない」なので同じ扱いにする。
+        // ここで名簿を直接触らず自分の Channel に Leave を積むのは、Actor の直列性を守るため。
+        // broadcast の途中で roster を変更すると反復中のリストが壊れる
+        outbound.close()
+        commands.trySend(RoomCommand.Leave(memberId))
     }
 }
