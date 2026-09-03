@@ -94,15 +94,26 @@ public class Matchmaker<D, C, E>(
 
         val room = Room(scope, newRoom(), timeSource)
         // 共有可変フラグ（@Volatile var isClosed）を別 Actor から読むのではなく、
-        // 部屋の終了を自分のコマンドとして受け取る
+        // 部屋の終了を自分のコマンドとして受け取る。rooms に入る前の部屋に対しても
+        // Forget は「無ければ何もしない」削除なので無害。ここで先に登録しておけば、
+        // 拒否されて後段で job を cancel した場合も含めて取りこぼしなく後始末できる
         room.job.invokeOnCompletion { commands.trySend(MatchmakerCommand.Forget(room)) }
-        rooms += room
 
         val accepted = CompletableDeferred<Boolean>()
         room.offerJoin(command.member, command.outbound, accepted)
         if (accepted.await()) {
+            // 最初の入室が確定してから rooms に加える。拒否されるかもしれない部屋を
+            // 先に加えてしまうと、拒否されたときに割り当て候補として残り続け、
+            // 誰にも掃除されない部屋として溜まっていく
+            rooms += room
             command.assigned.complete(room)
         } else {
+            // 空の部屋を拒否するのは RoomHandler.accepts() の契約違反だが、
+            // 起きてしまった以上この部屋はもう誰にも使われない。放置すると Actor が
+            // commands を待ち続けたままになる（job が完了せず Forget も飛ばない）ので、
+            // ここで job を cancel し、runActor の finally に後始末
+            // （保留中の Join の破棄・送信先のクローズ・スコープの解放）をさせる
+            room.job.cancel()
             command.assigned.completeExceptionally(
                 RoomRejectedFirstMemberException(
                     "新しく作った部屋が最初の入室を拒否しました。" +

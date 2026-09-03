@@ -1,5 +1,6 @@
 package io.github.sagawebengineer.foyer
 
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,7 +83,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `100 人が同時に来ても定員 5 の部屋が 20 個に分かれる`() =
+    fun `100 人を順に割り当てると定員 5 の部屋が 20 個に分かれる`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -119,5 +120,33 @@ class MatchmakerTest {
                 }
 
             assertTrue(failure.message!!.contains("accepts()"))
+        }
+
+    @Test
+    fun `新しい部屋が最初の入室を拒否したら部屋の Job が残らない`() =
+        runTest {
+            val matchmaker =
+                Matchmaker<String, String, String>(
+                    parentScope = backgroundScope,
+                    timeSource = { testScheduler.currentTime },
+                ) { TestRoomHandler(capacity = 0) }
+
+            assertFailsWith<RoomRejectedFirstMemberException> {
+                matchmaker.assign(
+                    Member(MemberId("first"), "いちばん"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                )
+            }
+            // job.cancel() は要求するだけなので、実際に部屋の Actor が後始末を終えて
+            // Job が完了するところまでスケジューラを進める
+            testScheduler.runCurrent()
+
+            // backgroundScope の直接の子は Matchmaker 自身の SupervisorJob だけのはず
+            val matchmakerJob =
+                backgroundScope.coroutineContext.job.children
+                    .single()
+            // その子は Matchmaker のコマンド処理ループだけが残るべきで、
+            // 拒否された部屋の Job が居座っていないことを確認する
+            assertEquals(1, matchmakerJob.children.toList().size)
         }
 }
