@@ -149,7 +149,9 @@ public class Room<D, C, E> internal constructor(
         override fun scheduleTimeout(duration: Duration) {
             timer?.cancel()
             // 発火済みで Channel に積まれた Timeout は cancel では取り消せないので、
-            // 世代番号を進めて陳腐化させる
+            // 世代番号を進めて陳腐化させる。この競合はマルチスレッドディスパッチャ上でしか
+            // 起こらず単体テストの決定的な実行では再現できないが、「テストが落ちないから」
+            // という理由でこのカウンタを削除しないこと
             phaseId += 1
             val scheduledPhaseId = phaseId
             timer =
@@ -162,6 +164,8 @@ public class Room<D, C, E> internal constructor(
 
         override fun cancelTimeout() {
             timer?.cancel()
+            // 発火済みで Channel に Timeout が積まれた後だと cancel では取り消せないので、
+            // ここでも世代番号を進めて handleTimeout に破棄させる
             phaseId += 1
             timer = null
         }
