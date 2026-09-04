@@ -405,6 +405,63 @@ class MatchmakerTest {
         }
 
     @Test
+    fun `割り当ての処理中に親スコープが cancel されても積まれていた割り当ては決着する`() =
+        runTest {
+            val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            val matchmaker =
+                Matchmaker<String, String, String>(
+                    parentScope = matchmakerScope,
+                    timeSource = { testScheduler.currentTime },
+                ) {
+                    // 工場を踏んだ時点でループは 1 件目の handleAssign の中におり、2 件目以降は
+                    // まだ commands に積まれたままである。ここで cancel すれば「積まれたコマンドを
+                    // 抱えたままループが死ぬ」順序が決定的に作れる。1 件目は assignGuarded の
+                    // ensureActive の分岐が決着させ、2 件目以降は settleAbandonedCommands の
+                    // drain だけが決着させられる
+                    matchmakerScope.cancel()
+                    TestRoomHandler(capacity = 5)
+                }
+
+            val failuresByMember = mutableMapOf<String, Throwable>()
+            val callers =
+                (1..5).map { position ->
+                    val memberId = MemberId("member-$position")
+                    backgroundScope.launch {
+                        try {
+                            matchmaker.assign(
+                                Member(memberId, "$position"),
+                                OverflowPolicy.Unbounded.createChannel(),
+                            )
+                        } catch (failure: Throwable) {
+                            failuresByMember[memberId.value] = failure
+                        }
+                    }
+                }
+            testScheduler.runCurrent()
+
+            // drain が無ければ 2 件目以降は assigned.await() から戻れず、ここが未完了のまま残る
+            assertEquals(5, callers.count { it.isCompleted })
+            assertEquals(
+                listOf("member-1", "member-2", "member-3", "member-4", "member-5"),
+                failuresByMember.keys.sorted(),
+            )
+            failuresByMember.values.forEach { assertIs<MatchmakerStoppedException>(it) }
+
+            // 2 件目以降は send が成功した後に積まれたものなので、閉じた Channel に送信が弾かれる
+            // 経路（連鎖に ClosedSendChannelException が現れる）ではありえない。連鎖の先に入るのは
+            // ループを畳んだ cancel である。kotlinx が await で例外のコピーを作るぶん、連鎖は
+            // MatchmakerStoppedException（コピー）→ MatchmakerStoppedException → cancel の 3 段になる
+            for (position in 2..5) {
+                val deepestCause =
+                    generateSequence<Throwable>(failuresByMember.getValue("member-$position")) {
+                        it.cause
+                    }.last()
+                assertIs<CancellationException>(deepestCause)
+                assertEquals("Job was cancelled", deepestCause.message)
+            }
+        }
+
+    @Test
     fun `onJoin が例外を投げても割り当ては成功し畳まれた部屋が返る`() =
         runTest {
             val thrown = mutableListOf<Throwable>()

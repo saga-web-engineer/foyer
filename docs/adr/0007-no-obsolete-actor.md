@@ -143,7 +143,10 @@ private suspend fun assignGuarded(command: MatchmakerCommand.Assign<D, C, E>) {
             currentCoroutineContext().ensureActive()
         } catch (cancellation: CancellationException) {
             // 本当に自分が畳まれている。待っている相手に決着をつけてから反復を抜ける
-            command.assigned.completeExceptionally(stoppedException(cancellation))
+            val stopped = stoppedException(cancellation)
+            // failure がアプリ由来で、その直後に cancel が来た順序でも真の原因を残す
+            if (failure !== cancellation) stopped.addSuppressed(failure)
+            command.assigned.completeExceptionally(stopped)
             throw cancellation
         }
 
@@ -170,6 +173,11 @@ private suspend fun assignGuarded(command: MatchmakerCommand.Assign<D, C, E>) {
 
 判別は型ではなく **実際に自分が畳まれているか** で行う。それに答えるのは
 `currentCoroutineContext().ensureActive()` である。
+
+ただしこの分岐は `failure`（`handleAssign` が投げたもの）を捨てて `MatchmakerStoppedException` に
+置き換える。`accepts()` が `IllegalArgumentException` を投げた直後に親スコープが cancel された順序だと、
+アプリの真の原因が `completeExceptionally` にも `CoroutineExceptionHandler` にも渡らず消えてしまう。
+窓は狭いが、`addSuppressed` に載せて診断可能性だけは残す。
 
 #### 他人の `CancellationException` を呼び出し元へ素通ししない
 
@@ -223,7 +231,7 @@ private fun settleAbandonedCommands(cause: Throwable?) {
 これを `MatchmakerStoppedException` に変えて返す。**どちらの順序でも呼び出し元は待たされない。**
 
 `Room` の `finally` と共通なのは目的である。どちらも「`Channel` を閉じて、以後の送信を黙って
-成功させない」「待たせている相手に必ず決着をつけてから終わる」。非対称なのは 2 点だけ。
+成功させない」「待たせている相手に必ず決着をつけてから終わる」。非対称なのは 3 点。
 
 - **決着の中身。** `Room` は `complete(false)`（＝拒否。処理されなかっただけで異常ではない）、
   `Matchmaker` は `MatchmakerStoppedException`（＝この Matchmaker はもう回復しないという失敗）
@@ -233,6 +241,14 @@ private fun settleAbandonedCommands(cause: Throwable?) {
   完了するので完了フックなら通る。`Room` が同じ状況になったときは、その部屋の `Join` を待っているのは
   同じスコープの `Matchmaker` だけで、そちらも同じ cancel に巻き込まれているため、決着をつけるべき
   相手が残らない
+- **資源解放の有無。** `Room` の `finally` は決着に加えて `outbounds.close()` / `outbounds.clear()` /
+  `roster.clear()` / `scope.cancel()` という資源の解放までやるが、`settleAbandonedCommands` が触るのは
+  `Channel` と `CompletableDeferred` だけである。部屋一覧（`rooms`）は Actor が単独で所有する状態なので、
+  ループの外から触れば直列性が壊れる。結果として `Error` でループが死んだとき、スコープの
+  `SupervisorJob` は生きたままで、既存の部屋も動き続ける（`room.submit(...)` は true を返す）。
+  **生きている部屋を巻き添えにしないという意味では妥当な挙動である**（`SupervisorJob` を選んだ意図と同じ）。
+  ただしその部屋はもう `Matchmaker` から到達できない。部屋一覧を読むループが居らず、部屋が閉じたときの
+  `Forget` も閉じた `Channel` に落ちるので、回収されるのは親スコープを cancel したときである
 
 これで「1 件の失敗が他を巻き込まない」が 2 段になる。スコープの `SupervisorJob` が部屋どうしを
 隔離し（1 つの部屋の異常終了で他の部屋が止まらない）、`assignGuarded` が割り当てどうしを隔離する

@@ -29,9 +29,20 @@ public class RoomRejectedFirstMemberException(
  * ループが終わる理由は 2 つ。親スコープの cancel と、握り潰さずに再送出する [Error] である。
  * どちらの場合もこの [Matchmaker] はもう回復しないので、再試行しても同じ結果になる。
  *
+ * **ただし既存の部屋は道連れにしない。** [Error] でループが死んだ場合、[Matchmaker] のスコープの
+ * `SupervisorJob` は生きたままで、そこにぶら下がる部屋も動き続ける（[Room.submit] は true を返し、
+ * 参加者どうしの通信も続く）。生きている部屋を巻き添えにしない挙動として妥当だが、その部屋はもう
+ * [Matchmaker] から到達できない。部屋一覧を読むループが居らず、部屋が閉じたときの後始末も
+ * 誰も処理しないので、回収されるのは親スコープを cancel したときである。
+ *
  * [Matchmaker.assign] は任意のコルーチンから呼べるため、ループが死んでも呼び出し元は生きていることが
  * ある。待たせ続ける（＝固める）代わりに、原因の分かる失敗として返すための例外。
- * ループを畳んだ原因は `cause` に入る。
+ *
+ * `cause` に入るものは決着の経路によって違い、**ループを畳んだ原因が必ず入るわけではない。**
+ * ループが閉じた `commands` に [Matchmaker.assign] の `send` が弾かれた経路では
+ * [ClosedSendChannelException] が入り、ループを畳んだ原因（親スコープの cancel や [Error]）は
+ * どこにも入らない。停止時に積まれたまま残っていた割り当てを drain が決着させた経路では、
+ * ループの Job の完了原因が入る。
  */
 public class MatchmakerStoppedException(
     message: String,
@@ -49,7 +60,14 @@ public class MatchmakerStoppedException(
  * `kotlin.coroutines.cancellation.CancellationException` が
  * `java.util.concurrent.CancellationException` の typealias なので、フックの中の
  * `withTimeout` が投げる `TimeoutCancellationException`、キャンセル済みの `Future.get()`、
- * `CompletableFuture` 系がすべて該当する。原因は `cause` に入る。
+ * `CompletableFuture` 系がすべて該当する。
+ *
+ * アプリが投げた元の例外は `cause` の連鎖の先に入る。**直接の `cause` とは限らない。**
+ * kotlinx の stacktrace recovery（JVM では既定で ON）が `await` で例外のコピーを作り、
+ * コピーの `cause` に元の例外を入れるため、連鎖が 1 段深くなる
+ * （この例外 → この例外自身のコピー → アプリが投げた [CancellationException]）。
+ * 原因を型で探すなら `generateSequence(failure) { it.cause }` のように連鎖を辿ること。
+ *
  * [Matchmaker] 自体は生きているので、次の割り当ては通常どおり処理される。
  */
 public class AssignmentCancelledException(
@@ -160,7 +178,13 @@ public class Matchmaker<D, C, E>(
             } catch (cancellation: CancellationException) {
                 // 本当に自分が畳まれている。待っている相手に決着をつけてから反復を抜ける。
                 // 残りの Assign は settleAbandonedCommands の drain が拾う
-                command.assigned.completeExceptionally(stoppedException(cancellation))
+                val stopped = stoppedException(cancellation)
+                // failure がアプリ由来（例えば accepts() の IllegalArgumentException）で、その直後に
+                // cancel が来た順序だと、ここで捨てれば真の原因は completeExceptionally にも
+                // CoroutineExceptionHandler にも渡らず消える。suppressed に載せて診断可能性を残す。
+                // 畳まれた合図そのものが届いていた場合は cause と重複するだけなので載せない
+                if (failure !== cancellation) stopped.addSuppressed(failure)
+                command.assigned.completeExceptionally(stopped)
                 throw cancellation
             }
 
