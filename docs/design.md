@@ -466,8 +466,8 @@ foyer/
     release.yml                タグ push: Central Portal へ公開
 ```
 
-`build-logic/` と `.github/workflows/` はライブラリ本体を実装した後に追加した
-（`docs/implementation-plan.md` の Task 9・Task 10）。**どちらも現在のリポジトリに存在する。**
+`build-logic/` と `.github/workflows/` はライブラリ本体を実装した後に追加した。
+**どちらも現在のリポジトリに存在する。**
 
 - groupId: `io.github.saga-web-engineer`
 - artifactId: `foyer-core`, `foyer-ktor`
