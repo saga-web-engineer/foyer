@@ -16,7 +16,7 @@ Gradle のマルチプロジェクトとして 2 モジュールに分ける。
 
 - **`foyer-core`** — 依存は `kotlinx-coroutines-core` のみ。`Member` / `OverflowPolicy` /
   `RoomContext` / `RoomHandler` / `Room` / `Matchmaker`
-- **`foyer-ktor`** — `api(project(":core"))` と Ktor。`Route.webSocketRooms` と `RoomsConfig`
+- **`foyer-ktor`** — `api(project(":foyer-core"))` と Ktor。`Route.webSocketRooms` と `RoomsConfig`
 
 `core/build.gradle.kts` の本番依存は次の 1 行だけである。
 

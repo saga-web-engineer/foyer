@@ -12,7 +12,7 @@ mavenPublishing {
 dependencies {
     // 利用者が RoomHandler や Member に直接触れるため api にする。
     // implementation にすると利用側のコンパイルが型解決に失敗する
-    api(project(":core"))
+    api(project(":foyer-core"))
     implementation(ktorLibs.server.core)
     implementation(ktorLibs.server.websockets)
     // WebsocketConverterNotFoundException を名指しで捕まえるため。

@@ -71,7 +71,7 @@ room id 指定は後から `assign` に部屋の絞り込みを渡す形で非�
 ```
 
 - `foyer-core` — 依存は `kotlinx-coroutines-core` のみ
-- `foyer-ktor` — `api(project(":core"))` + Ktor
+- `foyer-ktor` — `api(project(":foyer-core"))` + Ktor
 
 ### なぜ分けるのか
 
@@ -452,7 +452,7 @@ fun Application.configureSockets() {
 
 ```
 foyer/
-  settings.gradle.kts          include(":core", ":ktor")
+  settings.gradle.kts          include(":foyer-core", ":foyer-ktor")（ディレクトリは core/ ktor/）
   gradle/libs.versions.toml
   build-logic/
     src/main/kotlin/foyer.published-library.gradle.kts
