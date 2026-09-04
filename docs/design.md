@@ -199,6 +199,9 @@ class Matchmaker<D, C, E>(
 
 `MemberId` の採番は利用側の責務とする。`ktor` モジュールは接続ごとに UUID を採番するが、
 `core` を単体で使う場合は呼び出し側が任意の識別子を与えられる。
+**ただし同じ部屋の中で一意であることは利用側が保証する。** ライブラリは重複を検査せず、
+同じ id を 2 回割り当てると名簿に重複が並び、送信先は後勝ちで上書きされる
+（1 本目の `SendChannel` が閉じられずに残り、`broadcast` が同じ相手へ 2 回届く）。
 
 ### 名簿の所有権
 
@@ -463,8 +466,8 @@ foyer/
     release.yml                タグ push: Central Portal へ公開
 ```
 
-このうち `build-logic/` と `.github/workflows/` は 0.1.0 のライブラリ本体を実装した後に追加する
-（`docs/implementation-plan.md` の Task 9・Task 10）。現時点のリポジトリにはまだ無い。
+`build-logic/` と `.github/workflows/` はライブラリ本体を実装した後に追加した
+（`docs/implementation-plan.md` の Task 9・Task 10）。**どちらも現在のリポジトリに存在する。**
 
 - groupId: `io.github.saga-web-engineer`
 - artifactId: `foyer-core`, `foyer-ktor`
@@ -478,6 +481,9 @@ OSSRH は 2025 年 6 月末に終了しており、現在は Central Portal 経�
 Sonatype 公式の Gradle プラグインは存在しないため、`vanniktech/gradle-maven-publish-plugin` を使う。
 署名・sources jar・javadoc jar・Portal へのアップロードを一括で扱える。
 GPG 鍵と Portal のトークンは GitHub Secrets に置く。
+
+実際の手順（`VERSION_NAME` の更新と README の注記の削除、タグの打ち方）は
+[release.md](release.md) にまとめてある。
 
 `ktlint` と `.editorconfig`（Kotlin は 4 スペース）は本プロジェクトの設定を引き継ぐ。
 

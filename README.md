@@ -22,6 +22,7 @@ dependencies {
 > **0.1.0 はまだ Maven Central に公開されていない。** リポジトリ上のバージョンは `0.1.0-SNAPSHOT` で、
 > 公開は利用側アプリで API を固めてから行う（[docs/design.md](docs/design.md) §10）。
 > それまでは composite build（`includeBuild("../foyer")`）で参照する。
+> **この注記は `VERSION_NAME` を上げるのと同じコミットで消す**（[docs/release.md](docs/release.md)）。
 
 ## 前提: 直列化は利用側が持つ
 
@@ -105,6 +106,13 @@ fun Application.configureChat() {
 `ws://localhost:8080/chat?nickname=たろう` に接続すると、空いている部屋があればそこへ、
 なければ新しく作られた部屋へ自動的に割り当てられる。
 
+### 工場は部屋ごとに新しいインスタンスを返す
+
+`Matchmaker` の最後の引数（上の例の `{ ChatRoom() }`）は、部屋を作るたびに呼ばれる。
+**毎回新しい `RoomHandler` のインスタンスを返すこと。** ハンドラは 1 つの部屋に結び付き、
+`members` も `broadcast` の宛先もその部屋を指すので、同じインスタンスを使い回すと配送先が入れ替わる。
+foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` にして弾く。
+
 ### `accepts()` の契約
 
 **空の部屋に対しては `true` を返すこと。** 新しく作った部屋が最初の入室を断ると、
@@ -143,8 +151,12 @@ fun Application.configureChat() {
 
 代わりに 2 つの制約がある。
 
-- **フックの中でブロッキング処理をすると、その部屋全体が止まる。** フックは非 suspend なので、
-  I/O や重い計算はハンドラの外（別コルーチン）へ出す。結果を部屋へ戻す入口は
+- **フックの中でブロッキング処理をすると、その部屋だけでなく新規接続の割り当てまで止まる。**
+  まず塞がるのはその部屋の Actor だが、被害はそこで終わらない。`Matchmaker` は割り当てのたびに
+  既存の部屋へ順に入室を打診し、その返事を `await` して待つ。**この待ちにタイムアウトは無い。**
+  したがって塞がった部屋が 1 つあると割り当てループごと停止し、その部屋とは無関係な新規接続
+  ——満室の部屋を飛ばして新しい部屋が立つはずの接続でさえ——サーバー全体で待たされる。
+  フックは非 suspend なので、I/O や重い計算はハンドラの外（別コルーチン）へ出す。結果を部屋へ戻す入口は
   `Room.submit(memberId, message)` しかないため、`C` にその種の内部メッセージを含める設計になる
 - **`RoomContext` の操作をフックの外から呼んではならない。** 内部状態にロックを掛けていないため、
   別スレッドから触ると直列性が壊れる
@@ -176,6 +188,9 @@ fun Application.configureChat() {
 | `Disconnect`（既定） | 送信に失敗させ、その参加者を切断する | イベントが差分で、1 つ落とすと状態が壊れるアプリ |
 | `DropOldest` | 古いイベントを捨てる | **毎回全量スナップショットを送るアプリ**。最新の 1 通が届けば正しい |
 | `Unbounded` | 捨てず、詰まらせず、無制限に溜める | メモリ使用量の責任を利用側が負えるとき |
+
+> **`Unbounded` は `outboundBufferSize` を無視する。** バッファが無制限になるので指定しても効果がない。
+> `outboundBufferSize` が効くのは `Disconnect` と `DropOldest` のときだけである。
 
 汎用ライブラリが暗黙にメッセージを捨てるのは危険で、捨ててよいかはイベントの性質を知るアプリにしか
 判断できないため、既定は `Disconnect` にしてある
@@ -221,6 +236,7 @@ val matchmaker = Matchmaker<String, Say, ChatEvent>(
 
 - [docs/design.md](docs/design.md) — 全体設計
 - [docs/adr/](docs/adr/) — 判断ごとの ADR
+- [docs/release.md](docs/release.md) — リリース手順
 
 | ADR | 判断 |
 |---|---|
