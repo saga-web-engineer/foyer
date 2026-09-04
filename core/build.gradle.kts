@@ -10,8 +10,7 @@ mavenPublishing {
 }
 
 dependencies {
-    // ここに Ktor や kotlinx-serialization を足さないこと。
-    // 「Room はネットワークも直列化も知らない」をコンパイラに守らせるのがこのモジュールの存在理由
+    // Ktor も直列化も足さない
     api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))

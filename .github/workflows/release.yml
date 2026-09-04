@@ -4,7 +4,6 @@ on:
   push:
     tags: ['v*']
 
-# 公開は Central Portal のトークンで行う。GitHub のトークンには書き込みを渡さない
 permissions:
   contents: read
 
@@ -14,7 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ビルドは JDK 25、生成物の jvmTarget は 17（build.gradle.kts を参照）
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,9 +20,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Central への公開は取り消せない。タグと VERSION_NAME がずれたまま publish されると
-      # 間違ったバージョンが永久に残るので、先に突き合わせて落とす。
-      # SNAPSHOT のままタグを打った場合もここで止まる（Central のリリースリポジトリには載らないため）
       - name: タグと VERSION_NAME が一致することを確かめる
         run: |
           tag_version="${GITHUB_REF_NAME#v}"
@@ -41,11 +36,8 @@ jobs:
               ;;
           esac
 
-      # 公開は取り消せないので、テストと ktlint を通してから publish する
       - run: ./gradlew build
 
-      # GPG 鍵と Central Portal のトークンは GitHub Secrets から環境変数で渡す。
-      # リポジトリにも gradle.properties にも書かない
       - run: ./gradlew publishToMavenCentral --no-configuration-cache
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}

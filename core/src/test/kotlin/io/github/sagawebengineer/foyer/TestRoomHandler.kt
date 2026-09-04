@@ -16,8 +16,6 @@ class TestRoomHandler(
     /** フックの中から見えた名簿を記録する。名簿更新とフック呼び出しの順序を検証するために使う。 */
     val rosterSnapshots: MutableList<List<String>> = mutableListOf()
 
-    // RoomHandler の protected ヘルパーはサブクラスの本体からしか呼べない。
-    // テストのラムダはこのクラスの外に書かれるので、public の窓を開けて渡す
     fun broadcastToAll(event: String): Unit = broadcast(event)
 
     fun broadcastTo(
@@ -39,7 +37,6 @@ class TestRoomHandler(
     fun currentTime(): Long = now()
 
     override fun accepts(): Boolean {
-        // 例外を投げる差し込み口。定員判定の前に呼び、accepts が失敗するケースを再現する
         acceptsAction()
         return members.size < capacity
     }

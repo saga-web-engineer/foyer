@@ -57,12 +57,10 @@ class RoomTimeoutTest {
             testScheduler.advanceTimeBy(20_000)
             testScheduler.runCurrent()
 
-            // 2 人目の入室でタイマーが張り直される
             room.joinAndAwait("second")
             testScheduler.advanceTimeBy(15_000)
             testScheduler.runCurrent()
 
-            // 1 人目から 35 秒経っているが、張り直したので発火しない
             assertEquals(listOf("onJoin:first", "onJoin:second"), handler.calls)
 
             testScheduler.advanceTimeBy(15_001)
@@ -97,8 +95,6 @@ class RoomTimeoutTest {
     @Test
     fun `onTimeout の中で予約し直しても多重発火しない`() =
         runTest {
-            // 世代番号（phaseId）が正しく進んでいないと、張り直すたびに古いタイマーが
-            // 生き残って発火回数が増える
             val handler =
                 TestRoomHandler(
                     capacity = 2,
@@ -116,7 +112,6 @@ class RoomTimeoutTest {
             testScheduler.advanceTimeBy(3_500)
             testScheduler.runCurrent()
 
-            // 1 秒ごとに 1 回ずつ、多重発火しない
             assertEquals(3, handler.calls.count { it == "onTimeout" })
         }
 

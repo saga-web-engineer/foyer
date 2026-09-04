@@ -136,7 +136,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `新しい部屋が最初の入室を拒否したら部屋の Job が残らない`() =
+    fun `最初の入室を拒否された部屋の Job は残らない`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -150,25 +150,19 @@ class MatchmakerTest {
                     OverflowPolicy.Unbounded.createChannel(),
                 )
             }
-            // job.cancel() は要求するだけなので、実際に部屋の Actor が後始末を終えて
-            // Job が完了するところまでスケジューラを進める
             testScheduler.runCurrent()
 
-            // backgroundScope の直接の子は Matchmaker 自身の SupervisorJob だけのはず
             val matchmakerJob =
                 backgroundScope.coroutineContext.job.children
                     .single()
-            // その子は Matchmaker のコマンド処理ループだけが残るべきで、
-            // 拒否された部屋の Job が居座っていないことを確認する
+            // 拒否された部屋の Job が居座っていないこと
             assertEquals(1, matchmakerJob.children.toList().size)
         }
 
     @Test
-    fun `accepts が例外を投げても割り当ての呼び出し元は固まらず失敗する`() =
+    fun `accepts が例外を投げても割り当ての呼び出し元は待たされない`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
-            // 部屋の異常終了は CoroutineExceptionHandler に届く。捕まえておかないと
-            // runTest 自身が未処理例外として拾ってしまい、何を検証したのか分からなくなる
             val supervisedScope =
                 backgroundScope + CoroutineExceptionHandler { _, cause -> thrown += cause }
             val matchmaker =
@@ -176,8 +170,6 @@ class MatchmakerTest {
                     parentScope = supervisedScope,
                     timeSource = { testScheduler.currentTime },
                 ) {
-                    // RoomRejectedFirstMemberException は IllegalStateException なので、
-                    // 取り違えないように別系統の例外を投げさせる
                     TestRoomHandler(
                         capacity = 5,
                         acceptsAction = { throw IllegalArgumentException("accepts の不具合") },
@@ -186,8 +178,6 @@ class MatchmakerTest {
 
             val failure =
                 assertFailsWith<IllegalArgumentException> {
-                    // 飛行中の Join を決着させないと、ここは永久に戻らない。
-                    // 固まったまま止まらないよう仮想時間のタイムアウトで見張る
                     withTimeout(5.seconds) {
                         matchmaker.assign(
                             Member(MemberId("first"), "いちばん"),
@@ -201,7 +191,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `工場が例外を投げても Matchmaker は生き残り次の割り当ては成功する`() =
+    fun `newRoom が例外を投げても後続の割り当ては処理される`() =
         runTest {
             var creationCount = 0
             val matchmaker =
@@ -210,7 +200,7 @@ class MatchmakerTest {
                     timeSource = { testScheduler.currentTime },
                 ) {
                     creationCount += 1
-                    if (creationCount == 1) throw IllegalArgumentException("工場の不具合")
+                    if (creationCount == 1) throw IllegalArgumentException("newRoom の不具合")
                     TestRoomHandler(capacity = 5)
                 }
 
@@ -223,9 +213,8 @@ class MatchmakerTest {
                         )
                     }
                 }
-            assertEquals("工場の不具合", failure.message)
+            assertEquals("newRoom の不具合", failure.message)
 
-            // コマンド処理ループが生きていれば、2 人目以降は通常どおり割り当てられる
             val secondRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
@@ -246,12 +235,10 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `工場が同じ RoomHandler を返すと 2 つ目の部屋を作る割り当てが失敗する`() =
+    fun `newRoom が同じ RoomHandler を返すと 2 つ目の部屋は作れない`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
-            // 利用者がやりがちな誤り。ハンドラは 1 つの部屋に結び付くので、使い回すと
-            // 先に作った部屋のフックが後から作った部屋へ broadcast してしまう
             val sharedHandler =
                 TestRoomHandler(
                     capacity = 1,
@@ -268,7 +255,6 @@ class MatchmakerTest {
                     matchmaker.assign(Member(MemberId("first"), "いちばん"), firstOutbound)
                 }
 
-            // 定員 1 なので 2 人目は新しい部屋を立てに行き、そこで二重注入が弾かれる
             val failure =
                 assertFailsWith<IllegalStateException> {
                     withTimeout(5.seconds) {
@@ -281,7 +267,6 @@ class MatchmakerTest {
                 failure.message,
             )
 
-            // 1 つ目の部屋は巻き添えにならず、配送先も奪われていない
             assertTrue(firstRoom.submit(MemberId("first"), "こんにちは"))
             testScheduler.runCurrent()
             assertEquals("こんにちは", firstOutbound.receive())
@@ -289,7 +274,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `アプリのフックが CancellationException を投げても Matchmaker は生き残り次の割り当ては成功する`() =
+    fun `フックが CancellationException を投げても後続の割り当ては処理される`() =
         runTest {
             var creationCount = 0
             val matchmaker =
@@ -299,8 +284,6 @@ class MatchmakerTest {
                 ) {
                     creationCount += 1
                     if (creationCount == 1) {
-                        // フックの中の withTimeout やキャンセル済みの Future.get() が投げるものと
-                        // まったく同じ型。ループが畳まれる合図と取り違えてはいけない
                         TestRoomHandler(
                             capacity = 5,
                             acceptsAction = { throw CancellationException("フックのタイムアウト") },
@@ -319,14 +302,12 @@ class MatchmakerTest {
                         )
                     }
                 }
-            // kotlinx は await のときに例外のコピーを作るので、アプリが投げた元の
-            // CancellationException は cause の連鎖の先に入る
+            // await が例外のコピーを作るので、元の例外は cause の連鎖の先
             val originalCancellation =
                 generateSequence<Throwable>(failure) { it.cause }
                     .first { it is CancellationException }
             assertEquals("フックのタイムアウト", originalCancellation.message)
 
-            // コマンド処理ループが生きていれば、2 人目以降は通常どおり割り当てられる
             val secondRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
@@ -347,12 +328,9 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `割り当てが CancellationException で失敗しても呼び出し元は静かには終わらない`() =
+    fun `CancellationException で失敗した呼び出し元は例外を受け取る`() =
         runTest {
             val observedFailures = mutableListOf<Throwable>()
-            // assign を呼ぶ側のスコープ。CancellationException を素通しで受け取ると、この
-            // コルーチンは「自分がキャンセルされた」ものとして扱われ、親にも
-            // CoroutineExceptionHandler にも何も残さず終わってしまう
             val callerScope =
                 backgroundScope +
                     SupervisorJob(backgroundScope.coroutineContext[Job]) +
@@ -383,10 +361,8 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `親スコープを cancel した後の割り当ては固まらず失敗する`() =
+    fun `親スコープを cancel した後の割り当ては待たされずに失敗する`() =
         runTest {
-            // Matchmaker を呼び出し元とは別のスコープに置く。ktor でいえば Application の
-            // スコープに Matchmaker を作り、リクエストのコルーチンから assign を呼ぶ形
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -406,7 +382,6 @@ class MatchmakerTest {
 
             val failure =
                 assertFailsWith<MatchmakerStoppedException> {
-                    // ループが commands を閉じていなければ、send は成功して await から戻れない
                     withTimeout(5.seconds) {
                         matchmaker.assign(
                             Member(MemberId("second"), "にばん"),
@@ -419,7 +394,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `処理される前に親スコープが cancel された割り当ても決着する`() =
+    fun `処理される前に親スコープが cancel されても呼び出し元は失敗を受け取る`() =
         runTest {
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
@@ -442,13 +417,11 @@ class MatchmakerTest {
             }
             testScheduler.runCurrent()
 
-            // Channel に積めた場合は finally の drain が、閉じた後なら send が決着させる。
-            // どちらの順序でも呼び出し元は同じ失敗を受け取る
             assertIs<MatchmakerStoppedException>(caught)
         }
 
     @Test
-    fun `割り当ての処理中に親スコープが cancel されても積まれていた割り当ては決着する`() =
+    fun `処理中に親スコープが cancel されても待機中の割り当ては失敗を受け取る`() =
         runTest {
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
@@ -456,11 +429,7 @@ class MatchmakerTest {
                     parentScope = matchmakerScope,
                     timeSource = { testScheduler.currentTime },
                 ) {
-                    // 工場を踏んだ時点でループは 1 件目の handleAssign の中におり、2 件目以降は
-                    // まだ commands に積まれたままである。ここで cancel すれば「積まれたコマンドを
-                    // 抱えたままループが死ぬ」順序が決定的に作れる。1 件目は assignGuarded の
-                    // ensureActive の分岐が決着させ、2 件目以降は settleAbandonedCommands の
-                    // drain だけが決着させられる
+                    // ループが 1 件目を処理中で 2 件目以降が待機、という順序をここで作る
                     matchmakerScope.cancel()
                     TestRoomHandler(capacity = 5)
                 }
@@ -482,7 +451,6 @@ class MatchmakerTest {
                 }
             testScheduler.runCurrent()
 
-            // drain が無ければ 2 件目以降は assigned.await() から戻れず、ここが未完了のまま残る
             assertEquals(5, callers.count { it.isCompleted })
             assertEquals(
                 listOf("member-1", "member-2", "member-3", "member-4", "member-5"),
@@ -490,10 +458,6 @@ class MatchmakerTest {
             )
             failuresByMember.values.forEach { assertIs<MatchmakerStoppedException>(it) }
 
-            // 2 件目以降は send が成功した後に積まれたものなので、閉じた Channel に送信が弾かれる
-            // 経路（連鎖に ClosedSendChannelException が現れる）ではありえない。連鎖の先に入るのは
-            // ループを畳んだ cancel である。kotlinx が await で例外のコピーを作るぶん、連鎖は
-            // MatchmakerStoppedException（コピー）→ MatchmakerStoppedException → cancel の 3 段になる
             for (position in 2..5) {
                 val deepestCause =
                     generateSequence<Throwable>(failuresByMember.getValue("member-$position")) {
@@ -505,7 +469,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `onJoin が例外を投げても割り当ては成功し畳まれた部屋が返る`() =
+    fun `onJoin が例外を投げても割り当ては成功し終了済みの部屋が返る`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -516,7 +480,6 @@ class MatchmakerTest {
                     parentScope = supervisedScope,
                     timeSource = { testScheduler.currentTime },
                 ) {
-                    // onJoin は accepted.complete(true) の後に呼ばれるので、assign は成功して返る
                     TestRoomHandler(
                         capacity = 5,
                         onJoinAction = { throw IllegalArgumentException("onJoin の不具合") },
@@ -529,7 +492,6 @@ class MatchmakerTest {
                 }
             testScheduler.runCurrent()
 
-            // 返ってきた部屋は既に畳まれている
             assertFalse(room.submit(MemberId("first"), "生きてる？"))
             assertFalse(outbound.trySend("届く？").isSuccess)
             assertEquals(listOf("onJoin の不具合"), thrown.map { it.message })
@@ -551,7 +513,6 @@ class MatchmakerTest {
                         capacity = 5,
                         acceptsAction = {
                             acceptsCount += 1
-                            // 1 人目の入室は通し、2 人目を迎えるときの accepts で壊す
                             if (acceptsCount == 2) throw IllegalArgumentException("accepts の不具合")
                         },
                     )
@@ -564,7 +525,6 @@ class MatchmakerTest {
                 }
             val failure =
                 assertFailsWith<IllegalArgumentException> {
-                    // 他の部屋にも新しい部屋にもフォールバックせず、この 1 件は失敗する
                     withTimeout(5.seconds) {
                         matchmaker.assign(
                             Member(MemberId("second"), "にばん"),
@@ -574,11 +534,9 @@ class MatchmakerTest {
                 }
             assertEquals("accepts の不具合", failure.message)
 
-            // 壊れた部屋は即座に畳まれ、無関係だった 1 人目も巻き添えで切断される
             assertFalse(firstRoom.submit(MemberId("first"), "生きてる？"))
             assertFalse(firstOutbound.trySend("届く？").isSuccess)
 
-            // 犠牲は部屋 1 つにつき割り当て 1 件で、次の割り当ては新しい部屋で通る
             val thirdRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
@@ -592,7 +550,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `Error はループごと畳み以後の割り当ては停止として返る`() =
+    fun `Error が投げられるとループが終わり以後の割り当ては失敗する`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -604,7 +562,7 @@ class MatchmakerTest {
                     timeSource = { testScheduler.currentTime },
                 ) {
                     creationCount += 1
-                    if (creationCount == 1) throw StackOverflowError("工場の致命的な失敗")
+                    if (creationCount == 1) throw StackOverflowError("newRoom の致命的な失敗")
                     TestRoomHandler(capacity = 5)
                 }
 
@@ -617,7 +575,6 @@ class MatchmakerTest {
                 }
             }
 
-            // Error は Room と同じく握らないのでループは終わる。以後の割り当ては固まらず失敗する
             assertFailsWith<MatchmakerStoppedException> {
                 withTimeout(5.seconds) {
                     matchmaker.assign(
@@ -626,6 +583,6 @@ class MatchmakerTest {
                     )
                 }
             }
-            assertEquals(listOf("工場の致命的な失敗"), thrown.map { it.message })
+            assertEquals(listOf("newRoom の致命的な失敗"), thrown.map { it.message })
         }
 }

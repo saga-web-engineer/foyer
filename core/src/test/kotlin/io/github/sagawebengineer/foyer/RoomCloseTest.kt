@@ -113,7 +113,6 @@ class RoomCloseTest {
             )
             firstAccepted.await()
 
-            // close と同じバッチで、まだ処理されていない入室要求を積む
             room.submit(MemberId("first"), "閉じて")
             val pendingAccepted = CompletableDeferred<Boolean>()
             room.offerJoin(
@@ -128,7 +127,7 @@ class RoomCloseTest {
         }
 
     @Test
-    fun `ハンドラが例外を投げたら部屋は終了し他の部屋は巻き込まれない`() =
+    fun `ハンドラが例外を投げても他の部屋は動き続ける`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisor =

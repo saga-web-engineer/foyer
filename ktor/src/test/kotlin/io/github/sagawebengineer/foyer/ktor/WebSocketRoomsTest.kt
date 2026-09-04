@@ -118,7 +118,6 @@ class WebSocketRoomsTest {
 
             client.webSocket("/game?nickname=たろう") {
                 assertEquals("入室:たろう", (incoming.receive() as Frame.Text).readText())
-                // PlainTextConverter が空文字列を拒否する
                 outgoing.send(Frame.Text(""))
                 outgoing.send(Frame.Text("まだ生きてる"))
                 assertEquals("たろう:まだ生きてる", (incoming.receive() as Frame.Text).readText())
@@ -141,9 +140,6 @@ class WebSocketRoomsTest {
             }
             val client = createClient { install(ClientWebSockets) }
 
-            // 修正前は receiveDeserialized が suspend せずに例外を投げ続け、
-            // catch (_: Exception) { continue } が無限に回る CPU busy loop になっていた。
-            // 5 秒以内に閉じなければここでタイムアウトして落ちる
             withTimeout(5_000) {
                 client.webSocket("/game?nickname=たろう") {
                     val reason = closeReason.await()

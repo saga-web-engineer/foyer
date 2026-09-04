@@ -5,7 +5,6 @@ on:
   push:
     branches: [main]
 
-# 読み取りだけで足りる。公開リポジトリなので既定の書き込み権限を渡さない
 permissions:
   contents: read
 
@@ -15,7 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ビルドは JDK 25、生成物の jvmTarget は 17（build.gradle.kts を参照）
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,7 +21,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # build に test と ktlintCheck が紐づいている
       - run: ./gradlew build
 
       - uses: actions/upload-artifact@v4

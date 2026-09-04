@@ -150,7 +150,6 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("slow", slowOutbound)
 
-            // 1 通目はバッファに収まる。誰も受信しないので 2 通目で溢れる
             room.submit(MemberId("first"), "1 通目")
             room.submit(MemberId("first"), "2 通目")
             testScheduler.runCurrent()

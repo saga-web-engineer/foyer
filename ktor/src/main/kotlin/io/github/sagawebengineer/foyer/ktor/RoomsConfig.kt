@@ -11,20 +11,13 @@ public class RoomsConfig<D> {
     /** 受信の遅い参加者への振る舞い。 */
     public var overflow: OverflowPolicy = OverflowPolicy.Disconnect
 
-    /**
-     * 参加者ごとの送信バッファのサイズ。
-     *
-     * **[overflow] が [OverflowPolicy.Unbounded] のときは無視される**（バッファが無制限になるため）。
-     */
+    /** 参加者ごとの送信バッファのサイズ。[OverflowPolicy.Unbounded] のときは無視される。 */
     public var outboundBufferSize: Int = DEFAULT_OUTBOUND_BUFFER_SIZE
 
     /**
-     * 接続元から参加者データ `D` を作る。`null` を返すと HTTP 400 で接続を拒否し、
-     * WebSocket へのアップグレードを行わない。
+     * 接続元から参加者データ `D` を作る。
      *
-     * [ApplicationCall] をそのまま渡すので、クエリパラメータでもヘッダでも Cookie でも、
-     * Ktor の Authentication プラグインの結果からでも識別できる。
-     * **ライブラリは認証の仕事に踏み込まない。**
+     * `null` を返すと HTTP 400 で拒否し、WebSocket へのアップグレードを行わない。
      */
     public fun identify(block: suspend (ApplicationCall) -> D?) {
         identifier = block

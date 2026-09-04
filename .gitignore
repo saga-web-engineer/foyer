@@ -2,8 +2,6 @@
 build/
 build-logic/build/
 .idea/
-# Kotlin 2.x がプロジェクト直下に作る作業ディレクトリ（.kotlin/sessions/*.salive, .kotlin/errors/）。
-# .salive は *.log に当たらないので明示的に無視する
 .kotlin/
 *.log
 local.properties
