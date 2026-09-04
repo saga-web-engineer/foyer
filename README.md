@@ -4,9 +4,6 @@ Ktor 向けの WebSocket ルーム管理ライブラリ。**部屋 = 1 コルー
 フェーズタイマー・自動マッチングをライブラリが所有する。部屋の状態は 1 本のコルーチンが単独で持ち、
 入力は `Channel` 経由で直列に処理されるため、利用側はロックも `@Volatile` も書かない。
 
-このライブラリの主目的は機能の広さではなく、**並行性まわりの設計判断が読める形で残ること**にある。
-設計の全体像は [docs/design.md](docs/design.md)、個々の判断の理由は [docs/adr/](docs/adr/) を参照。
-
 ## インストール
 
 ```kotlin
@@ -20,9 +17,8 @@ dependencies {
 `io.github.saga-web-engineer:foyer-core:0.1.0` を単体で使える。
 
 > **0.1.0 はまだ Maven Central に公開されていない。** リポジトリ上のバージョンは `0.1.0-SNAPSHOT` で、
-> 公開は利用側アプリで API を固めてから行う（[docs/design.md](docs/design.md) §10）。
 > それまでは composite build（`includeBuild("../foyer")`）で参照する。
-> **この注記は `VERSION_NAME` を上げるのと同じコミットで消す**（[docs/release.md](docs/release.md)）。
+> **この注記は `VERSION_NAME` を上げるのと同じコミットで消すこと。**
 
 ## 前提: 直列化は利用側が持つ
 
@@ -128,8 +124,6 @@ foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` �
 - `MatchmakerStoppedException` — Matchmaker のコマンド処理ループが既に終わっている。もう回復しないので、リトライしても同じ結果になる。
   ただし既存の部屋は巻き込まない。その時点で動いている部屋はそのまま動き続けるが、もう Matchmaker からは到達できない
 
-詳細は [ADR 0007](docs/adr/0007-no-obsolete-actor.md) を参照。
-
 ### 識別は WebSocket アップグレードの前に行われる
 
 `identify` は `ApplicationCall` を受け取り、参加者データ `D` を返す。`null` を返すと **HTTP 400** で
@@ -138,8 +132,7 @@ foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` �
 **ライブラリは認証の仕事に踏み込まない。**
 
 これにより「接続はしたがまだ参加していない」という中間状態が存在しなくなる。`join` メッセージも、
-`ALREADY_JOINED` / `NOT_JOINED` のようなエラーも原理的に発生しない
-（[ADR 0006](docs/adr/0006-identify-before-upgrade.md)）。
+`ALREADY_JOINED` / `NOT_JOINED` のようなエラーも原理的に発生しない。
 
 ## スレッドモデル
 
@@ -167,7 +160,7 @@ foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` �
 ### 名簿の所有権 — 利用側の規約
 
 名簿はライブラリが所有する。broadcast の宛先も、切断検知も、Matchmaker の空き判定も名簿を要求するため、
-構造的にライブラリ側にしか置けない（[ADR 0003](docs/adr/0003-library-owns-roster.md)）。
+構造的にライブラリ側にしか置けない。
 
 その結果、名簿はライブラリ、それ以外の状態はアプリ、と所有者が分かれる。アプリが `MemberId` をキーにした
 派生状態（スコアの `Map` など）を持つ場合、名簿とずれ得る。
@@ -193,8 +186,7 @@ foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` �
 > `outboundBufferSize` が効くのは `Disconnect` と `DropOldest` のときだけである。
 
 汎用ライブラリが暗黙にメッセージを捨てるのは危険で、捨ててよいかはイベントの性質を知るアプリにしか
-判断できないため、既定は `Disconnect` にしてある
-（[ADR 0004](docs/adr/0004-overflow-policy-default-disconnect.md)）。
+判断できないため、既定は `Disconnect` にしてある。
 
 ```kotlin
 webSocketRooms("/game", matchmaker) {
@@ -231,23 +223,6 @@ val matchmaker = Matchmaker<String, Say, ChatEvent>(
 
 `accepts()` がアプリ実装であるため、room id 指定は後から `assign` に部屋の絞り込みを渡す形で
 非破壊的に追加できる。現在の `assign` の引数は `(member, outbound)` の 2 つである。
-
-## 設計ドキュメント
-
-- [docs/design.md](docs/design.md) — 全体設計
-- [docs/adr/](docs/adr/) — 判断ごとの ADR
-- [docs/release.md](docs/release.md) — リリース手順
-
-| ADR | 判断 |
-|---|---|
-| [0001](docs/adr/0001-two-modules.md) | `core` / `ktor` の 2 モジュールに分ける |
-| [0002](docs/adr/0002-abstract-room-handler.md) | `RoomHandler` をインターフェースではなく抽象クラスにする |
-| [0003](docs/adr/0003-library-owns-roster.md) | 名簿をライブラリが所有する |
-| [0004](docs/adr/0004-overflow-policy-default-disconnect.md) | `OverflowPolicy` の既定を `Disconnect` にする |
-| [0005](docs/adr/0005-scope-per-room.md) | 部屋ごとに `CoroutineScope` を持つ |
-| [0006](docs/adr/0006-identify-before-upgrade.md) | 識別を WebSocket アップグレードの前に行う |
-| [0007](docs/adr/0007-no-obsolete-actor.md) | `kotlinx.coroutines.actor` を使わず Channel ループを手書きする |
-| [0008](docs/adr/0008-timer-generation.md) | タイマーの取り消しに世代番号を使う |
 
 ## ライセンス
 
