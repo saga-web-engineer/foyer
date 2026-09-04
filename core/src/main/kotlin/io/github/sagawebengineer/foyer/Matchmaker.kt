@@ -1,5 +1,6 @@
 package io.github.sagawebengineer.foyer
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -61,7 +62,7 @@ public class Matchmaker<D, C, E>(
         scope.launch {
             for (command in commands) {
                 when (command) {
-                    is MatchmakerCommand.Assign -> handleAssign(command)
+                    is MatchmakerCommand.Assign -> assignGuarded(command)
                     is MatchmakerCommand.Forget -> rooms.remove(command.room)
                 }
             }
@@ -69,7 +70,33 @@ public class Matchmaker<D, C, E>(
     }
 
     /**
+     * 1 件の割り当てが失敗してもループを死なせないための囲い。
+     *
+     * [handleAssign] はアプリのコード（工場の [newRoom] と [RoomHandler.accepts]）を評価するので
+     * 例外を投げ得る。ここで受け止めないとループのコルーチンごと異常終了し、誰も閉じない
+     * `commands` だけが残って、以後すべての [assign] が `assigned.await()` から戻れなくなる。
+     *
+     * 握り潰しはしない。原因はこの割り当てを待っている呼び出し元へそのまま渡し、
+     * 巻き添えにするのはその 1 件だけに留める（スコープを [SupervisorJob] にしているのと同じ意図）。
+     */
+    private suspend fun assignGuarded(command: MatchmakerCommand.Assign<D, C, E>) {
+        try {
+            handleAssign(command)
+        } catch (cancellation: CancellationException) {
+            // このループ自身が畳まれる合図。待っている相手に伝えたうえで反復を抜ける
+            command.assigned.completeExceptionally(cancellation)
+            throw cancellation
+        } catch (failure: Throwable) {
+            // 既に決着済みなら completeExceptionally は何もしないので、二重完了にはならない
+            command.assigned.completeExceptionally(failure)
+        }
+    }
+
+    /**
      * 参加者を部屋に割り当てる。空いている部屋がなければ新しく作る。
+     *
+     * 工場（`newRoom`）や [RoomHandler.accepts] が投げた例外は握り潰さず、この呼び出し元へ
+     * そのまま伝播する。失敗するのはその 1 件だけで、Matchmaker も他の部屋も生き残る。
      *
      * @throws RoomRejectedFirstMemberException 新しく作った部屋が最初の入室を拒否した場合
      */

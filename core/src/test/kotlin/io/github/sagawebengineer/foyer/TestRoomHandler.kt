@@ -5,6 +5,7 @@ import kotlin.time.Duration
 /** テスト用の記録係。フックが呼ばれた順に文字列を積むだけで、状態機械は持たない。 */
 class TestRoomHandler(
     private val capacity: Int = 2,
+    private val acceptsAction: TestRoomHandler.() -> Unit = {},
     private val onJoinAction: TestRoomHandler.(Member<String>) -> Unit = {},
     private val onMessageAction: TestRoomHandler.(Member<String>, String) -> Unit = { _, _ -> },
     private val onLeaveAction: TestRoomHandler.(Member<String>) -> Unit = {},
@@ -37,7 +38,11 @@ class TestRoomHandler(
 
     fun currentTime(): Long = now()
 
-    override fun accepts(): Boolean = members.size < capacity
+    override fun accepts(): Boolean {
+        // 例外を投げる差し込み口。定員判定の前に呼び、accepts が失敗するケースを再現する
+        acceptsAction()
+        return members.size < capacity
+    }
 
     override fun onJoin(member: Member<String>) {
         calls += "onJoin:${member.id.value}"

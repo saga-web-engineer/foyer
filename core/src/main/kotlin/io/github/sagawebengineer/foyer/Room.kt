@@ -84,7 +84,18 @@ public class Room<D, C, E> internal constructor(
     private suspend fun runActor() {
         try {
             for (command in commands) {
-                handle(command)
+                try {
+                    handle(command)
+                } catch (failure: Throwable) {
+                    // アプリのフック（accepts など）が投げた場合、このコマンドは既に Channel から
+                    // 取り出されているので finally の drain では拾えない。飛行中の Join にここで
+                    // 決着をつけてから伝播させる。放置すると Matchmaker が accepted.await() から
+                    // 戻れず、以後どの割り当ても進まなくなる
+                    if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
+                    // 握り潰さない。部屋は finally で後始末して畳み、原因は割り当ての呼び出し元と
+                    // CoroutineExceptionHandler の両方に届ける
+                    throw failure
+                }
                 // closeRoom() は Channel を閉じるだけなので、閉じる指示が出た時点で既に
                 // Channel に積まれていたコマンドまで通常どおり処理されてしまう。
                 // 「閉じた後は誰も受け付けない」を守るため、ここで自分から反復を打ち切る
