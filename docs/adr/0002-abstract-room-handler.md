@@ -16,11 +16,21 @@
 
 ## 決定
 
-抽象クラスにする。`context` は `internal lateinit var` として持ち、`protected` の委譲メソッドを並べる。
+抽象クラスにする。`context` は `private` のフィールドに持ち、`protected` の委譲メソッドを並べる。
+注入は `internal fun attach(context)` という 1 本の口だけに絞り、2 度目の注入は弾く。
 
 ```kotlin
 public abstract class RoomHandler<D, C, E> {
-    internal lateinit var context: RoomContext<D, E>
+    private var attached: RoomContext<D, E>? = null
+
+    private val context: RoomContext<D, E>
+        get() = checkNotNull(attached) { "RoomHandler がまだ部屋に結び付いていません。..." }
+
+    /** 部屋を作る Room が、Actor を起動する前に 1 度だけ呼ぶ */
+    internal fun attach(context: RoomContext<D, E>) {
+        check(attached == null) { "この RoomHandler は既に別の部屋に結び付いています。..." }
+        attached = context
+    }
 
     protected val members: List<Member<D>> get() = context.members
     protected fun broadcast(event: E): Unit = context.broadcast(event)
@@ -37,8 +47,17 @@ public abstract class RoomHandler<D, C, E> {
 `context` は `Room` の `init` で、Actor を起動する前に注入する。
 
 ```kotlin
-handler.context = Context()
-scope.launch { runActor() }
+init {
+    // 何よりも先にハンドラを押さえる。ここで失敗しても後始末の要る資源は残らない
+    handler.attach(Context())
+}
+
+private val scope = /* ... */
+private val commands = Channel<RoomCommand<D, C, E>>(Channel.UNLIMITED)
+
+init {
+    scope.launch { runActor() }
+}
 ```
 
 ## 理由
@@ -64,8 +83,9 @@ override fun onJoin(member: Member<String>) {
 とどまっている。
 
 ただしこれは「操作の一覧が 1 箇所に集まっている」という意味であって、**利用者側の差し替え点ではない。**
-`context` は `internal lateinit var`、`Room` のコンストラクタも `internal`、委譲メソッドは `open`
-ですらないので、`foyer-core` の外から `RoomContext` をテストダブルに差し替える経路は無い。
+`attached` は `private`、注入する `attach` は `internal`、`Room` のコンストラクタも `internal`、
+委譲メソッドは `open` ですらないので、`foyer-core` の外から `RoomContext` をテストダブルに
+差し替える経路は無い。
 
 利用者のテストは、モックを挿すのではなく本物の部屋を動かす形になる。`Matchmaker` のコンストラクタは
 public で `parentScope` と `timeSource` を受け取るので、`runTest` の `backgroundScope` と
@@ -78,12 +98,25 @@ public で `parentScope` と `timeSource` を受け取るので、`runTest` の 
 本体からしか呼べないので、テスト用の `TestRoomHandler` はそれらを public のメソッドで包み直し、
 テストのラムダから叩けるようにしている（差し替えではなく、窓を開ける方式）。
 
-### `lateinit` の露出範囲
+### 注入経路の露出範囲と、二重注入を弾く理由
 
-`context` は `internal` なので、`foyer-core` の外からは見えない。利用者が未初期化の `context` を
-触る経路は無い。注入は `Room` の `init` の中で、`launch` より前に行う。`launch` はディスパッチ
-されるだけで即座には走らないが、順序を明示しておくことで「フックが呼ばれるときには必ず注入済み」が
-コードを読むだけで分かる。
+`attached` は `private`、`attach` は `internal` なので、`foyer-core` の外からは見えない。
+利用者が未注入の `context` を触る経路は無い。注入は `Room` の `init` の中で、`launch` より前に行う。
+`launch` はディスパッチされるだけで即座には走らないが、順序を明示しておくことで
+「フックが呼ばれるときには必ず注入済み」がコードを読むだけで分かる。
+
+当初これは `internal lateinit var context` への代入だった。**これは静かに壊れる形だった。**
+`Matchmaker` の工場（`newRoom`）が同じ `RoomHandler` のインスタンスを返すと、2 つ目の部屋の `init` が
+1 つ目の `context` を無条件に上書きする。以後 `members` も `accepts()` の判定も `broadcast` の宛先も
+`closeRoom()` も、すべて **最後に作られた部屋** を指す。1 つ目の部屋のフックが 2 つ目の部屋へ
+broadcast するのに、例外も警告も出ない。
+
+`lateinit` は「初期化済みか」を宣言クラスの外から問い合わせられない（`isInitialized` は
+そのクラス本体からしか使えない）ため、`Room` 側では検査できない。そこで `private` のフィールドと
+`internal fun attach(context)` に置き換え、2 度目の注入を `check` で弾いている。
+利用者から見えるのは「工場が同じインスタンスを返すと 2 つ目の部屋を作る割り当てが
+`IllegalStateException` で失敗する」という挙動で、公開 API は増えていない
+（`MatchmakerTest` の「工場が同じ RoomHandler を返すと 2 つ目の部屋を作る割り当てが失敗する」が押さえている）。
 
 ## トレードオフ
 

@@ -99,7 +99,9 @@ internal sealed interface MatchmakerCommand<D, C, E> {
  * @param parentScope 親スコープ。これを cancel すると全部屋が畳まれる
  * @param timeSource [RoomContext.now] が返す時刻。テストでは `{ testScheduler.currentTime }` を渡す
  * @param newRoom 新しい部屋の状態機械を作る工場。Matchmaker は「部屋を作る」ことは知っていても、
- *   それがどんな部屋かは知らない
+ *   それがどんな部屋かは知らない。**呼ばれるたびに新しい [RoomHandler] のインスタンスを返すこと。**
+ *   ハンドラは 1 つの部屋に結び付くので、同じインスタンスを返すと配送先が入れ替わってしまう。
+ *   2 つ目の部屋を作る時点で [IllegalStateException] として弾かれる
  */
 public class Matchmaker<D, C, E>(
     parentScope: CoroutineScope,
@@ -243,6 +245,8 @@ public class Matchmaker<D, C, E>(
      *   [CancellationException] を投げた場合
      * @throws MatchmakerStoppedException 親スコープの cancel などでコマンド処理ループが
      *   既に終わっている場合。この Matchmaker はもう回復しない
+     * @throws IllegalStateException 工場が、既に別の部屋に結び付いた [RoomHandler] を返した場合。
+     *   工場は呼ばれるたびに新しいインスタンスを返す必要がある
      */
     public suspend fun assign(
         member: Member<D>,

@@ -246,6 +246,49 @@ class MatchmakerTest {
         }
 
     @Test
+    fun `工場が同じ RoomHandler を返すと 2 つ目の部屋を作る割り当てが失敗する`() =
+        runTest {
+            val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
+            val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
+            // 利用者がやりがちな誤り。ハンドラは 1 つの部屋に結び付くので、使い回すと
+            // 先に作った部屋のフックが後から作った部屋へ broadcast してしまう
+            val sharedHandler =
+                TestRoomHandler(
+                    capacity = 1,
+                    onMessageAction = { _, message -> broadcastToAll(message) },
+                )
+            val matchmaker =
+                Matchmaker<String, String, String>(
+                    parentScope = backgroundScope,
+                    timeSource = { testScheduler.currentTime },
+                ) { sharedHandler }
+
+            val firstRoom =
+                withTimeout(5.seconds) {
+                    matchmaker.assign(Member(MemberId("first"), "いちばん"), firstOutbound)
+                }
+
+            // 定員 1 なので 2 人目は新しい部屋を立てに行き、そこで二重注入が弾かれる
+            val failure =
+                assertFailsWith<IllegalStateException> {
+                    withTimeout(5.seconds) {
+                        matchmaker.assign(Member(MemberId("second"), "にばん"), secondOutbound)
+                    }
+                }
+            assertEquals(
+                "この RoomHandler は既に別の部屋に結び付いています。" +
+                    "Matchmaker の newRoom は部屋ごとに新しい RoomHandler のインスタンスを返してください",
+                failure.message,
+            )
+
+            // 1 つ目の部屋は巻き添えにならず、配送先も奪われていない
+            assertTrue(firstRoom.submit(MemberId("first"), "こんにちは"))
+            testScheduler.runCurrent()
+            assertEquals("こんにちは", firstOutbound.receive())
+            assertTrue(secondOutbound.tryReceive().isFailure)
+        }
+
+    @Test
     fun `アプリのフックが CancellationException を投げても Matchmaker は生き残り次の割り当ては成功する`() =
         runTest {
             var creationCount = 0

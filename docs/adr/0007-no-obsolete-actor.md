@@ -20,7 +20,6 @@ kotlinx.coroutines には、まさにこの形のための `actor { }` コルー
 private val commands = Channel<RoomCommand<D, C, E>>(Channel.UNLIMITED)
 
 init {
-    handler.context = Context()
     scope.launch { runActor() }
 }
 ```
@@ -291,6 +290,15 @@ override fun closeRoom() {
   テストは `RoomJoinTest` / `RoomCloseTest` / `MatchmakerTest` に厚く置いてある
 - **`Channel.close()` の意味論を読者が知っている必要がある。** 「閉じたのにまだ配られる」は
   直感に反するので、コードにコメントを残し、この ADR で説明している
+- **フックがブロックすると、その部屋を越えて `Matchmaker` まで止まる。** `handleAssign` は
+  既存の部屋へ順に `offerJoin` し、`accepted.await()` で返事を待つ。**この待ちにタイムアウトは無い。**
+  ある部屋の Actor がフックの中のブロッキング処理で塞がると、その `accepted` は完了せず、
+  割り当てループ全体が停止する。満室のその部屋とは無関係な新規接続——新しい部屋が立つはずの
+  接続でさえ——待たされる。`Dispatchers.Default` の上で部屋の `onMessage` に `Thread.sleep(3000)` を
+  置くと、そのあいだ次の `assign` は戻らない。0.1.0 では `await` にタイムアウトを付けない
+  （設定項目が 1 つ増えるうえ、「打診したが返事の来ない部屋」という中間状態を扱う必要が出る）。
+  代わりに「フックはブロックしない」を規約とし、被害範囲まで含めて README と `RoomHandler` の
+  KDoc に明記している
 - **`Channel.UNLIMITED` を選んでいるので、入力側の背圧が無い。** 送信側（`trySend`）は
   絶対に詰まらない代わりに、Actor が遅ければコマンドが無制限に溜まる。フックは非 suspend で
   短時間に終わる前提なので許容している。出力側（参加者への送信）に背圧の判断がある

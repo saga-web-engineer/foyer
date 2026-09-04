@@ -11,7 +11,11 @@ public class RoomsConfig<D> {
     /** 受信の遅い参加者への振る舞い。 */
     public var overflow: OverflowPolicy = OverflowPolicy.Disconnect
 
-    /** 参加者ごとの送信バッファのサイズ。 */
+    /**
+     * 参加者ごとの送信バッファのサイズ。
+     *
+     * **[overflow] が [OverflowPolicy.Unbounded] のときは無視される**（バッファが無制限になるため）。
+     */
     public var outboundBufferSize: Int = DEFAULT_OUTBOUND_BUFFER_SIZE
 
     /**

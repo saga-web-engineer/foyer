@@ -45,6 +45,12 @@ public class Room<D, C, E> internal constructor(
     private val handler: RoomHandler<D, C, E>,
     private val timeSource: () -> Long,
 ) {
+    init {
+        // 何よりも先にハンドラを押さえる。工場が同じ RoomHandler を返した場合はここで失敗するが、
+        // スコープも Channel もまだ作られていないので、後始末の要る資源を残さずに構築が中断する
+        handler.attach(Context())
+    }
+
     private val scope =
         CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private val commands = Channel<RoomCommand<D, C, E>>(Channel.UNLIMITED)
@@ -55,9 +61,8 @@ public class Room<D, C, E> internal constructor(
     private var closed = false
 
     init {
-        // Actor を起動する前にハンドラへ context を渡す。
+        // context の注入は上の init で済んでいる。Actor はそれより後に起動する。
         // launch はディスパッチされるだけで即座には走らないが、順序を明示しておく
-        handler.context = Context()
         scope.launch { runActor() }
     }
 
@@ -227,7 +232,10 @@ public class Room<D, C, E> internal constructor(
         // 送れない = 相手が閉じたか、OverflowPolicy.Disconnect でバッファが溢れたか。
         // どちらも「この接続はもう使えない」なので同じ扱いにする。
         // ここで名簿を直接触らず自分の Channel に Leave を積むのは、Actor の直列性を守るため。
-        // broadcast の途中で roster を変更すると反復中のリストが壊れる
+        // 反復中のリストが壊れるからではない（broadcast は roster.toList() のコピーを反復している）。
+        // 理由は再入である。ここから handleLeave を直接呼ぶと、onMessage や onJoin がスタックに
+        // 乗ったまま onLeave が走り、「1 コマンド = 1 フック呼び出し」の不変条件と、
+        // 積まれたコマンドの処理順が崩れる
         outbound.close()
         commands.trySend(RoomCommand.Leave(memberId))
     }
