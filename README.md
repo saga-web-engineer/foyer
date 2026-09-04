@@ -1,8 +1,11 @@
 # foyer
 
-Ktor 向けの WebSocket ルーム管理ライブラリ。**部屋 = 1 コルーチンの Actor** で、名簿・イベント配送・
-フェーズタイマー・自動マッチングをライブラリが所有する。部屋の状態は 1 本のコルーチンが単独で持ち、
-入力は `Channel` 経由で直列に処理されるため、利用側はロックも `@Volatile` も書かない。
+Kotlin の部屋（ルーム）管理ライブラリ。**部屋 = 1 コルーチンの Actor** で、名簿・イベント配送・
+タイマー・自動マッチングを持つ。状態は 1 本のコルーチンが単独で所有し、入力は `Channel` 経由で
+直列に処理されるため、利用側はロックを書かない。
+
+- `foyer-core` — 依存は kotlinx-coroutines のみ。通信手段を知らない
+- `foyer-ktor` — Ktor の WebSocket に繋ぐアダプタ
 
 ## インストール
 
@@ -12,41 +15,17 @@ dependencies {
 }
 ```
 
-`foyer-ktor` は `foyer-core` を `api` 依存で引き込むので、`RoomHandler` や `Member` を使うために
-`foyer-core` を明示的に足す必要はない。Ktor を使わず Actor の機構だけが欲しい場合は
-`io.github.saga-web-engineer:foyer-core:0.1.0` を単体で使える。
+`foyer-core` は `api` で引き込まれるので明示は不要。Ktor を使わないなら `foyer-core` を単体で使う。
 
-> **0.1.0 はまだ Maven Central に公開されていない。** リポジトリ上のバージョンは `0.1.0-SNAPSHOT` で、
-> それまでは composite build（`includeBuild("../foyer")`）で参照する。
-> **この注記は `VERSION_NAME` を上げるのと同じコミットで消すこと。**
+> **0.1.0 は未公開。** リポジトリ上は `0.1.0-SNAPSHOT` で、composite build
+> （`includeBuild("../foyer")`）で参照する。**この注記は `VERSION_NAME` を上げるのと同じコミットで消す。**
 
-## 前提: 直列化は利用側が持つ
+## 使い方
 
-**foyer は直列化を持たない。** 何のフォーマットで話すかは利用側が決める。したがって
-`install(WebSockets) { contentConverter = ... }` は利用側が必ず設定する。
+型引数は 3 つ。`D` は参加者データ、`C` はクライアントからのメッセージ、`E` はサーバーが送るイベント。
+ライブラリが読むのは `Member.id` だけで、`D` の中身は参照しない。
 
 ```kotlin
-install(WebSockets) {
-    contentConverter = KotlinxWebsocketSerializationConverter(Json)
-}
-```
-
-`contentConverter` を設定し忘れると、`receiveDeserialized` はフレームを 1 つも読まないまま
-毎回その場で例外を投げる。`webSocketRooms` は接続時にこれを検知し、原因の分かるメッセージを付けて
-`CloseReason.Codes.INTERNAL_ERROR` で接続を閉じる。ハンドシェイク直後に
-「`install(WebSockets) { contentConverter = ... }` が設定されていません」で切断された場合はこれである。
-
-## 最小の使用例
-
-型引数は 3 つ。`D` は参加者に紐づくデータ、`C` はクライアントから届くメッセージ、
-`E` はサーバーが送るイベント。**ライブラリは `Member.id` しか読まない。`D` の中身は一切参照しない。**
-
-```kotlin
-import io.github.sagawebengineer.foyer.Matchmaker
-import io.github.sagawebengineer.foyer.Member
-import io.github.sagawebengineer.foyer.RoomHandler
-import io.github.sagawebengineer.foyer.ktor.webSocketRooms
-
 @Serializable
 data class Say(val text: String)
 
@@ -62,9 +41,7 @@ sealed interface ChatEvent {
     data class Left(val nickname: String) : ChatEvent
 }
 
-// D = String（ニックネーム）、C = Say、E = ChatEvent
 class ChatRoom : RoomHandler<String, Say, ChatEvent>() {
-    // 定員はライブラリの概念ではない。「4 人まで」はアプリの判断
     override fun accepts(): Boolean = members.size < 4
 
     override fun onJoin(member: Member<String>) {
@@ -87,8 +64,6 @@ fun Application.configureChat() {
         contentConverter = KotlinxWebsocketSerializationConverter(Json)
     }
 
-    // Application は CoroutineScope なので、そのまま親スコープとして渡せる。
-    // 第 2 引数は時間源で、既定は System::currentTimeMillis
     val matchmaker = Matchmaker<String, Say, ChatEvent>(this) { ChatRoom() }
 
     routing {
@@ -99,112 +74,92 @@ fun Application.configureChat() {
 }
 ```
 
-`ws://localhost:8080/chat?nickname=たろう` に接続すると、空いている部屋があればそこへ、
-なければ新しく作られた部屋へ自動的に割り当てられる。
+`ws://localhost:8080/chat?nickname=たろう` に接続すると、空いている部屋か、なければ新しい部屋へ
+自動的に割り当てられる。
 
-### `newRoom` は部屋ごとに新しいインスタンスを返す
+### 直列化は利用側が持つ
 
-`Matchmaker` の最後の引数（上の例の `{ ChatRoom() }`）は、部屋を作るたびに呼ばれる。
-**毎回新しい `RoomHandler` のインスタンスを返すこと。** ハンドラは 1 つの部屋に結び付き、
-`members` も `broadcast` の宛先もその部屋を指すので、同じインスタンスを使い回すと配送先が入れ替わる。
-foyer はこれを 2 つ目の部屋を作る時点で `IllegalStateException` にして弾く。
+foyer は直列化を持たないので `contentConverter` は必ず設定する。未設定なら接続時に検知して
+`INTERNAL_ERROR` で閉じる。
 
-### `accepts()` の契約
+### `newRoom` は毎回新しいインスタンスを返す
 
-**空の部屋に対しては `true` を返すこと。** 新しく作った部屋が最初の入室を断ると、
-誰も入れる部屋を作れないまま部屋が増え続けてしまうため、`assign` は黙って再試行せず
-`RoomRejectedFirstMemberException` を投げて失敗する。
+`Matchmaker` の最後の引数（`{ ChatRoom() }`）は部屋を作るたびに呼ばれる。ハンドラは 1 つの部屋に
+結び付くので、使い回すと配送先が入れ替わる。2 つ目の部屋を作る時点で `IllegalStateException` になる。
 
-### `assign` が投げるそのほかの例外
+### `accepts()` は空の部屋に true を返す
 
-`assign` は `AssignmentCancelledException` と `MatchmakerStoppedException` も投げうる。
-違いは **リトライしてよいか**。
+新しく作った部屋が最初の入室を断ると、誰も入れる部屋が作れないまま部屋が増え続けるため、
+`assign` は再試行せず `RoomRejectedFirstMemberException` で失敗する。
 
-- `AssignmentCancelledException` — この割り当て 1 件だけが失敗した。Matchmaker 自体は生きているので、リトライしてよい
-- `MatchmakerStoppedException` — Matchmaker のコマンド処理ループが既に終わっている。もう回復しないので、リトライしても同じ結果になる。
-  ただし既存の部屋は巻き込まない。その時点で動いている部屋はそのまま動き続けるが、もう Matchmaker からは到達できない
+### `assign` のそのほかの例外
 
-### 識別は WebSocket アップグレードの前に行われる
+違いはリトライしてよいか。
 
-`identify` は `ApplicationCall` を受け取り、参加者データ `D` を返す。`null` を返すと **HTTP 400** で
-接続を拒否し、WebSocket へのアップグレード自体を行わない。`ApplicationCall` をそのまま渡すので、
-クエリパラメータでもヘッダでも Cookie でも、Ktor の `Authentication` プラグインの結果からでも識別できる。
-**ライブラリは認証の仕事に踏み込まない。**
+- `AssignmentCancelledException` — この 1 件だけの失敗。リトライしてよい
+- `MatchmakerStoppedException` — ループが終了している。回復しない。既存の部屋は動き続けるが到達できない
 
-これにより「接続はしたがまだ参加していない」という中間状態が存在しなくなる。`join` メッセージも、
-`ALREADY_JOINED` / `NOT_JOINED` のようなエラーも原理的に発生しない。
+### 識別はアップグレードの前
+
+`identify` が `null` を返すと **HTTP 400** で拒否し、WebSocket へのアップグレードを行わない。
+`ApplicationCall` をそのまま渡すので、クエリでもヘッダでも Cookie でも `Authentication` の結果でもよい。
+
+「接続したがまだ参加していない」という中間状態が無いので、`join` メッセージも
+`ALREADY_JOINED` のようなエラーも発生しない。
 
 ## スレッドモデル
 
-`RoomHandler` のフック（`accepts` / `onJoin` / `onMessage` / `onLeave` / `onTimeout`）と、
-そこから呼ぶ `broadcast` / `send` / `scheduleTimeout` / `cancelTimeout` / `closeRoom` / `now` は、
-**すべて部屋の Actor ループから直列に呼ばれる**。同じ部屋の 2 つのフックが同時に走ることはないので、
-ハンドラのフィールドはロックなしの普通の `var` で持ってよい。同時入室が `accepts()` の定員判定を
-すり抜けることもない。
+`RoomHandler` のフックと、そこから呼ぶ `broadcast` / `send` / `scheduleTimeout` / `cancelTimeout` /
+`closeRoom` / `now` は、すべて部屋の Actor ループから直列に呼ばれる。ハンドラのフィールドはロックなしの
+`var` でよく、同時入室が `accepts()` をすり抜けることもない。
 
-代わりに 2 つの制約がある。
+制約が 2 つある。
 
-- **フックの中でブロッキング処理をすると、その部屋だけでなく新規接続の割り当てまで止まる。**
-  まず塞がるのはその部屋の Actor だが、被害はそこで終わらない。`Matchmaker` は割り当てのたびに
-  既存の部屋へ順に入室を打診し、その返事を `await` して待つ。**この待ちにタイムアウトは無い。**
-  したがって塞がった部屋が 1 つあると割り当てループごと停止し、その部屋とは無関係な新規接続
-  ——満室の部屋を飛ばして新しい部屋が立つはずの接続でさえ——サーバー全体で待たされる。
-  フックは非 suspend なので、I/O や重い計算はハンドラの外（別コルーチン）へ出す。結果を部屋へ戻す入口は
-  `Room.submit(memberId, message)` しかないため、`C` にその種の内部メッセージを含める設計になる
-- **`RoomContext` の操作をフックの外から呼んではならない。** 内部状態にロックを掛けていないため、
-  別スレッドから触ると直列性が壊れる
+- **フックの中でブロックしない。** `Matchmaker` は割り当てのたびに既存の部屋へ入室を打診し、返事を
+  タイムアウトなしで待つ。塞がった部屋が 1 つあると割り当て全体が止まり、無関係な新規接続まで
+  待たされる。時間のかかる処理は別のコルーチンへ出し、結果は `Room.submit` で返す
+- **`RoomContext` の操作をフックの外から呼ばない。** ロックを掛けていないので直列性が壊れる
 
-部屋の外から触ってよい入口は `Room.submit(memberId, message)` と `Room.leave(memberId)` の 2 つだけで、
-どちらも `Channel` に積むだけの非 suspend 関数である（部屋が閉じていれば `false` を返す）。
+部屋の外から触ってよいのは `Room.submit` と `Room.leave` の 2 つだけ。どちらも `Channel` に積む
+非 suspend 関数で、部屋が閉じていれば `false` を返す。
 
-### 名簿の所有権 — 利用側の規約
+### 名簿はライブラリが所有する
 
-名簿はライブラリが所有する。broadcast の宛先も、切断検知も、Matchmaker の空き判定も名簿を要求するため、
-構造的にライブラリ側にしか置けない。
+broadcast の宛先も切断検知も空き判定も名簿を要求するので、構造的にライブラリ側にしか置けない。
+結果として、名簿はライブラリ、それ以外の状態はアプリ、と所有者が分かれる。
 
-その結果、名簿はライブラリ、それ以外の状態はアプリ、と所有者が分かれる。アプリが `MemberId` をキーにした
-派生状態（スコアの `Map` など）を持つ場合、名簿とずれ得る。
+> **常に `members` を正とし、派生状態は導出または照合すること。**
 
-> **規約: 常に `members` を正とし、派生状態は導出または照合すること。**
+`onJoin` の時点で `members` に本人が含まれ、`onLeave` の時点では抜けている。`MemberId` をキーにした
+`Map` を正として反復すると、消し忘れた参加者が幽霊として出る。`members` は入室順の `List` で、
+呼ぶたびにコピーを返す。
 
-`onJoin` の時点で `members` には本人が含まれ、`onLeave` の時点ではすでに抜けている。派生状態の `Map` から
-消し忘れても、`members` を正として反復していれば表示が壊れることはない。逆に `Map` を正として反復すると
-幽霊の参加者が出る。`members` は入室順を保つ `List` で、呼ぶたびにコピーを返すので、保持しても後から
-変化しない。
+## `OverflowPolicy`
 
-## `OverflowPolicy` の選び方
-
-参加者ごとの送信バッファが埋まったときの振る舞いを選ぶ。既定は `Disconnect`、既定のバッファは 64。
+参加者ごとの送信バッファが埋まったときの振る舞い。既定は `Disconnect`、バッファは 64。
 
 | 方針 | 振る舞い | 向いている用途 |
 |---|---|---|
 | `Disconnect`（既定） | 送信に失敗させ、その参加者を切断する | イベントが差分で、1 つ落とすと状態が壊れるアプリ |
-| `DropOldest` | 古いイベントを捨てる | **毎回全量スナップショットを送るアプリ**。最新の 1 通が届けば正しい |
-| `Unbounded` | 捨てず、詰まらせず、無制限に溜める | メモリ使用量の責任を利用側が負えるとき |
+| `DropOldest` | 古いイベントを捨てる | 毎回全量スナップショットを送るアプリ |
+| `Unbounded` | 無制限に溜める | メモリ使用量の責任を利用側が負えるとき |
 
-> **`Unbounded` は `outboundBufferSize` を無視する。** バッファが無制限になるので指定しても効果がない。
-> `outboundBufferSize` が効くのは `Disconnect` と `DropOldest` のときだけである。
-
-汎用ライブラリが暗黙にメッセージを捨てるのは危険で、捨ててよいかはイベントの性質を知るアプリにしか
-判断できないため、既定は `Disconnect` にしてある。
+暗黙にメッセージを捨てるのは危険で、捨ててよいかはアプリにしか判断できないため既定は `Disconnect`。
+`Unbounded` は `outboundBufferSize` を無視する。
 
 ```kotlin
 webSocketRooms("/game", matchmaker) {
     identify { call -> call.request.queryParameters["nickname"] }
-    // 全フェーズで全量スナップショットを送るため、古いものは捨ててよい
     overflow = OverflowPolicy.DropOldest
     outboundBufferSize = 16
 }
 ```
 
-どの方針でも、送信に失敗した参加者は切断とみなして名簿から外し、`onLeave` を呼ぶ。
-方針による差は `Channel` の作り方だけに閉じ込めてあり、`DropOldest` と `Unbounded` では
-接続が閉じている場合を除いて送信は失敗しない。
+どの方針でも、送信に失敗した参加者は名簿から外して `onLeave` を呼ぶ。
 
 ## テストでの時間
 
-`RoomContext.now()` が返す時刻は、タイマー（`scheduleTimeout`）と同じ時間源から来ることが保証されている。
-時間源は `Matchmaker` のコンストラクタの第 2 引数で差し替えられるので、`runTest` の仮想時間に合わせられる。
+`RoomContext.now()` はタイマーと同じ時間源を返す。時間源は `Matchmaker` の第 2 引数で差し替えられる。
 
 ```kotlin
 val matchmaker = Matchmaker<String, Say, ChatEvent>(
@@ -215,14 +170,11 @@ val matchmaker = Matchmaker<String, Say, ChatEvent>(
 
 ## 0.1.0 に入っていないもの
 
-- 再接続（reconnect）
+- 再接続
 - room id を指定しての入室、メタデータによる部屋検索
-- 状態の自動同期（Colyseus のバイナリ差分に相当するもの）
+- 状態の自動同期
 - 複数インスタンスへのスケールアウト
-- Kotlin Multiplatform 対応（JVM のみ。JVM ターゲットは 17）
-
-`accepts()` がアプリ実装であるため、room id 指定は後から `assign` に部屋の絞り込みを渡す形で
-非破壊的に追加できる。現在の `assign` の引数は `(member, outbound)` の 2 つである。
+- Kotlin Multiplatform 対応（JVM のみ。ターゲットは 17）
 
 ## ライセンス
 
