@@ -22,6 +22,28 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Central への公開は取り消せない。タグと VERSION_NAME がずれたまま publish されると
+      # 間違ったバージョンが永久に残るので、先に突き合わせて落とす。
+      # SNAPSHOT のままタグを打った場合もここで止まる（Central のリリースリポジトリには載らないため）
+      - name: タグと VERSION_NAME が一致することを確かめる
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          declared_version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
+          if [ "$tag_version" != "$declared_version" ]; then
+            echo "タグ ${GITHUB_REF_NAME} と gradle.properties の VERSION_NAME=${declared_version} が一致しません" >&2
+            echo "タグを打つ前に VERSION_NAME を上げてください（SNAPSHOT を外すのもここです）" >&2
+            exit 1
+          fi
+          case "$declared_version" in
+            *-SNAPSHOT)
+              echo "VERSION_NAME=${declared_version} は SNAPSHOT です。リリースタグから公開できません" >&2
+              exit 1
+              ;;
+          esac
+
+      # 公開は取り消せないので、テストと ktlint を通してから publish する
+      - run: ./gradlew build
+
       # GPG 鍵と Central Portal のトークンは GitHub Secrets から環境変数で渡す。
       # リポジトリにも gradle.properties にも書かない
       - run: ./gradlew publishToMavenCentral --no-configuration-cache
