@@ -169,7 +169,8 @@ abstract class RoomHandler<D, C, E> {
 `room.broadcast(...)` ではなく `broadcast(...)` と書ける。Colyseus と同じ形。
 
 **既知のトレードオフ**: ライフサイクルフックは `public` にせざるを得ない。
-Kotlin の `protected` は別モジュールのライブラリ側から呼べないため。
+Kotlin の `protected` は「サブクラス本体からのみ」呼べる可視性であり、サブクラスではない `Room` が
+`handler.onJoin(...)` を呼べないため（モジュール境界の問題ではない）。
 利用者が `room.onJoin(...)` を直接呼べる穴が残るが、Colyseus や Android のライフサイクルメソッドも同様で、
 実害は想定していない。
 
@@ -251,8 +252,22 @@ Matchmaker は `job.invokeOnCompletion` で部屋の終了を受け取り、自�
 コマンドが直列に処理されるため、同時入室で定員を超えることはない。
 Matchmaker と Room の間は `CompletableDeferred<Boolean>` で往復する。
 
-Actor 終了時には、Channel に残った入室要求を drain して `complete(false)` する。
-これを怠ると、Matchmaker が終了済みの部屋への割り当てで永久に待つ。
+待たせている入室要求には必ず決着をつける。これを怠ると、Matchmaker が
+`accepted.await()` から戻れず、以後どの割り当ても進まなくなる。決着は 2 系統ある。
+
+- Actor 終了時に Channel へ残っていた入室要求は、`finally` で drain して `complete(false)` する
+- Channel から取り出した後にアプリの `accepts()` が例外を投げた場合、その要求はもう Channel に
+  無いので drain では拾えない。ループ本体の `catch` が `completeExceptionally(原因)` してから
+  例外を伝播させる
+
+Matchmaker 側の守り方はこれと**非対称**である。Room の問題が「積まれたまま処理されないコマンド」
+なのに対し、Matchmaker の問題は「処理中に失敗したコマンド」だから。`handleAssign` はアプリのコードを
+2 か所（工場の `newRoom()` と部屋の `accepts()`）で踏むので、そこで投げられるとループごと死に、
+誰も閉じない `commands` に以後の `assign` が溜まり続ける。対処はループ末尾の `finally` ではなく、
+コマンド 1 件ごとの `try`（`assignGuarded`）で、失敗をその割り当ての呼び出し元へ転送して
+ループを次へ進める。「1 件の失敗が他を巻き込まない」は `SupervisorJob`（部屋どうしの隔離）と
+`assignGuarded`（割り当てどうしの隔離）の 2 段で担保される
+（[ADR 0007](adr/0007-no-obsolete-actor.md)）。
 
 ### slow consumer
 
@@ -316,7 +331,8 @@ WebSocket へのアップグレードを行わない。
    `WebsocketConverterNotFoundException`（フレームに依存しない設定エラー）だけは再送出し、
    `ClosedReceiveChannelException` はループの終了として扱う
 7. `finally` で Room に Leave を送り、outbound を閉じ、送信コルーチンを cancel する。
-   `assign` が `RoomRejectedFirstMemberException` を投げた場合もこの後始末を通る
+   `assign` が例外を投げた場合（`RoomRejectedFirstMemberException` のほか、工場や `accepts()` が
+   投げたものが伝播してくる）もこの後始末を通る
 
 ### 直列化はライブラリが持たない
 

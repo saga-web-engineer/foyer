@@ -61,7 +61,22 @@ override fun onJoin(member: Member<String>) {
 抽象クラスにしたからといって `RoomContext` を消したわけではない。`Room` の内部クラス `Context` が
 実装し、`RoomHandler` はそれへ委譲するだけである。つまり「ライブラリがハンドラに許す操作」の一覧は
 `RoomContext` という 1 つのインターフェースに集まったままで、抽象クラスは書き味のための薄い皮に
-とどまっている。テストで `RoomContext` を差し替えることもできる。
+とどまっている。
+
+ただしこれは「操作の一覧が 1 箇所に集まっている」という意味であって、**利用者側の差し替え点ではない。**
+`context` は `internal lateinit var`、`Room` のコンストラクタも `internal`、委譲メソッドは `open`
+ですらないので、`foyer-core` の外から `RoomContext` をテストダブルに差し替える経路は無い。
+
+利用者のテストは、モックを挿すのではなく本物の部屋を動かす形になる。`Matchmaker` のコンストラクタは
+public で `parentScope` と `timeSource` を受け取るので、`runTest` の `backgroundScope` と
+`{ testScheduler.currentTime }` を渡せば、仮想時間の上で実際の Actor が回る。入力は
+`assign` / `submit` / `leave`、観測は `assign` に渡した outbound `Channel` に届くイベントで行い、
+タイムアウトは `advanceTimeBy` で進める。ハンドラの中身ではなく、ハンドラが外に出した結果を見る
+テストになる。
+
+`foyer-core` 自身のテストも `RoomContext` を差し替えてはいない。`protected` のヘルパーはサブクラス
+本体からしか呼べないので、テスト用の `TestRoomHandler` はそれらを public のメソッドで包み直し、
+テストのラムダから叩けるようにしている（差し替えではなく、窓を開ける方式）。
 
 ### `lateinit` の露出範囲
 

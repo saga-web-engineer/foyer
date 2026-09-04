@@ -30,25 +30,44 @@ init {
 コマンドは `sealed interface`（`RoomCommand` / `MatchmakerCommand`）で表し、`when` で分岐する。
 どちらも `internal` なので、コマンドの形は公開 API に漏れない。
 
-Actor ループの終了時には `finally` で後始末をする。**ここが手書きを選ぶ実質的な理由でもある。**
+Actor ループの終了時には `finally` で後始末をし、コマンド 1 件ごとの `try` でフックの例外に決着をつける。**ここが手書きを選ぶ実質的な理由でもある。**
 
 ```kotlin
 private suspend fun runActor() {
     try {
         for (command in commands) {
-            handle(command)
+            try {
+                handle(command)
+            } catch (failure: Throwable) {
+                // アプリのフック（accepts など）が投げた場合、このコマンドは既に Channel から
+                // 取り出されているので finally の drain では拾えない。飛行中の Join にここで
+                // 決着をつけてから伝播させる。放置すると Matchmaker が accepted.await() から
+                // 戻れず、以後どの割り当ても進まなくなる
+                if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
+                // 握り潰さない。部屋は finally で後始末して畳み、原因は割り当ての呼び出し元と
+                // CoroutineExceptionHandler の両方に届ける
+                throw failure
+            }
+            // closeRoom() は Channel を閉じるだけなので、閉じる指示が出た時点で既に
+            // Channel に積まれていたコマンドまで通常どおり処理されてしまう。
+            // 「閉じた後は誰も受け付けない」を守るため、ここで自分から反復を打ち切る
             if (closed) break
         }
     } finally {
+        // どんな理由で Actor が終わってもここを通す。ハンドラが例外を投げた場合も含む。
+        // 閉じ忘れると Matchmaker が死んだ部屋に割り当てを試み、accepted.await() から戻れなくなる
         commands.close()
         // close() 後は trySend が失敗するので、drain した後に Join は入り込まない
         while (true) {
             val pending = commands.tryReceive().getOrNull() ?: break
             if (pending is RoomCommand.Join) pending.accepted.complete(false)
         }
+        // 送信 Channel を閉じることが、ktor 側で WebSocket を閉じる合図になる
         outbounds.values.forEach { it.close() }
         outbounds.clear()
         roster.clear()
+        // 予約中のタイマーは子コルーチンなのでここで一緒に止まる。
+        // これをしないと job が完了せず、Matchmaker が部屋を掃除できない
         scope.cancel()
     }
 }
@@ -77,13 +96,66 @@ if (room.offerJoin(command.member, command.outbound, accepted) && accepted.await
 `offerJoin` が成功した（＝`Channel` に積めた）直後に部屋が閉じると、その `Join` は誰にも
 処理されない。`accepted` は永久に未完了のままで、`assign` を呼んだ接続コルーチンは
 `accepted.await()` から戻れない。ハンドシェイクは済んでいるのにサーバーが何も返さない、
-という最悪の形の固まり方をする。だから Actor は自分の終わり際に、残った `Join` を
-`complete(false)` で必ず決着させる。「終了時に残っていた入室要求は拒否される」という
-テストがこれを押さえている。
+という最悪の形の固まり方をする。
 
-`Matchmaker` 側の Actor ループに `finally` は無い。Matchmaker のスコープが畳まれるのは
-親スコープ（Ktor なら `Application`）が終わるときだけで、そのときは `assign` を待っている
-接続コルーチンも部屋も同じ停止に巻き込まれるため、決着をつけて返すべき相手が残らない。
+だから Actor は、待たせている `Join` に必ず決着をつけてから終わる。決着は 2 系統ある。
+
+- **終了時に積まれたまま残っていた `Join`** は、`finally` の drain が `complete(false)` する。
+  処理されなかっただけで異常ではないので、拒否として返す
+- **飛行中に失敗した `Join`** は、ループ本体の `catch` が `completeExceptionally(原因)` する。
+  `Channel` から取り出した後にアプリの `accepts()` が投げた場合、そのコマンドはもう `Channel` に
+  無く、`finally` の drain では拾えない。ここで原因を握り潰して `complete(false)` にすると、
+  アプリのバグが「満室でした」に化けてしまう
+
+「終了時に残っていた入室要求は拒否される」（`RoomCloseTest`）と
+「`accepts` が例外を投げても割り当ての呼び出し元は固まらず失敗する」（`MatchmakerTest`）が、
+それぞれの経路を押さえている。
+
+### `Matchmaker` は `finally` ではなくコマンド 1 件ごとの `try` で守る
+
+Matchmaker のループが終わる経路は 2 つある。
+
+1. 親スコープ（Ktor なら `Application`）の解体による cancel
+2. `handleAssign` から投げられた例外
+
+1 では `assign` を待っている接続コルーチンも部屋も同じ停止に巻き込まれるので、決着をつけて返すべき
+相手が残らない。問題は 2 である。`handleAssign` はアプリのコードを 2 か所で踏む
+—— 工場の `newRoom()` と、部屋の `accepts()`（`accepted.await()` 経由で例外が渡ってくる）。
+そこで投げられるとループのコルーチンごと異常終了するが、`commands` は `Channel.UNLIMITED` で
+誰も閉じないため、ループが死んだ後も送信だけは成功し続ける。結果、失敗したその 1 件だけでなく
+**以後のすべての `assign` が `assigned.await()` から戻れなくなる**。
+
+対処は「ループ末尾の `finally`」ではなく「コマンド 1 件ごとの `try`」である。
+
+```kotlin
+private suspend fun assignGuarded(command: MatchmakerCommand.Assign<D, C, E>) {
+    try {
+        handleAssign(command)
+    } catch (cancellation: CancellationException) {
+        // このループ自身が畳まれる合図。待っている相手に伝えたうえで反復を抜ける
+        command.assigned.completeExceptionally(cancellation)
+        throw cancellation
+    } catch (failure: Throwable) {
+        // 既に決着済みなら completeExceptionally は何もしないので、二重完了にはならない
+        command.assigned.completeExceptionally(failure)
+    }
+}
+```
+
+決着をつけるべき相手は 1 件ずつその場で解決され、ループは次のコマンドへ進む。
+`CancellationException` だけは再送出する。これは経路 1、すなわちループ自身が畳まれる合図なので、
+待っている相手に伝えたうえで反復を抜けるのが正しい。
+
+**`Room` の `finally` による drain とは非対称である。** 問題の形が違う。
+
+- `Room` にあるのは **積まれたまま処理されないコマンド** の問題。ループが終わった後の `Channel` に
+  残るので、終わり際に一括で drain する場所が要る
+- `Matchmaker` にあるのは **処理中に失敗したコマンド** の問題。`Channel` には残らず、失敗した
+  その場でしか掴めないので、1 件ずつ解決してループを次へ進める
+
+これで「1 件の失敗が他を巻き込まない」が 2 段になる。スコープの `SupervisorJob` が部屋どうしを
+隔離し（1 つの部屋の異常終了で他の部屋が止まらない）、`assignGuarded` が割り当てどうしを隔離する
+（1 件の割り当ての失敗で以後の割り当てが止まらない）。
 
 ### `Channel.close()` は「配送を止める」ではない
 
@@ -116,8 +188,8 @@ override fun closeRoom() {
 ## トレードオフ
 
 - **定型コードを自分で持つ。** `Channel` の生成、`for` ループ、`when` の分岐、`finally` の
-  後始末。合計で数十行だが、ライブラリのバグはここに出る。テストは
-  `RoomJoinTest` / `RoomCloseTest` / `MatchmakerTest` に厚く置いてある
+  後始末、コマンド 1 件ごとの例外の受け止め。合計で数十行だが、ライブラリのバグはここに出る。
+  テストは `RoomJoinTest` / `RoomCloseTest` / `MatchmakerTest` に厚く置いてある
 - **`Channel.close()` の意味論を読者が知っている必要がある。** 「閉じたのにまだ配られる」は
   直感に反するので、コードにコメントを残し、この ADR で説明している
 - **`Channel.UNLIMITED` を選んでいるので、入力側の背圧が無い。** 送信側（`trySend`）は

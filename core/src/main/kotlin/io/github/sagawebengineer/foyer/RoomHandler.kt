@@ -15,7 +15,8 @@ import kotlin.time.Duration
  *
  * インターフェース + 引数渡しではなく抽象クラスにしたのは、実装側で `context.broadcast(...)` ではなく
  * `broadcast(...)` と書けるようにするため。トレードオフとしてライフサイクルフックが public になる
- * （Kotlin の protected は別モジュールのライブラリ側から呼べない）。
+ * （Kotlin の protected はサブクラス本体からのみ呼べる可視性なので、サブクラスではない [Room] から
+ * フックを呼べない）。
  */
 public abstract class RoomHandler<D, C, E> {
     internal lateinit var context: RoomContext<D, E>
