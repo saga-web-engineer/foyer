@@ -1,0 +1,94 @@
+# 0002. `RoomHandler` をインターフェースではなく抽象クラスにする
+
+## 背景
+
+アプリが書くのは部屋の状態機械である。ライブラリはそこへ 5 つのフック
+（`accepts` / `onJoin` / `onMessage` / `onLeave` / `onTimeout`）を呼び、アプリはその中から
+ライブラリの操作（`broadcast` / `send` / `scheduleTimeout` / `cancelTimeout` / `closeRoom` / `now`）を使う。
+
+素直に書けば選択肢は 2 つある。
+
+1. `interface RoomHandler` にして、各フックの引数で `context: RoomContext<D, E>` を渡す
+2. `abstract class RoomHandler` にして、`context` をフィールドに持ち、委譲メソッドを生やす
+
+1 の場合、アプリのコードは全行が `context.broadcast(...)`、`context.members` になる。
+状態機械の本体は分岐と `broadcast` の連続なので、この接頭辞はほぼすべての行に付く。
+
+## 決定
+
+抽象クラスにする。`context` は `internal lateinit var` として持ち、`protected` の委譲メソッドを並べる。
+
+```kotlin
+public abstract class RoomHandler<D, C, E> {
+    internal lateinit var context: RoomContext<D, E>
+
+    protected val members: List<Member<D>> get() = context.members
+    protected fun broadcast(event: E): Unit = context.broadcast(event)
+    // ... send / scheduleTimeout / cancelTimeout / closeRoom / now
+
+    public abstract fun accepts(): Boolean
+    public abstract fun onJoin(member: Member<D>)
+    public abstract fun onMessage(member: Member<D>, message: C)
+    public abstract fun onLeave(member: Member<D>)
+    public abstract fun onTimeout()
+}
+```
+
+`context` は `Room` の `init` で、Actor を起動する前に注入する。
+
+```kotlin
+handler.context = Context()
+scope.launch { runActor() }
+```
+
+## 理由
+
+### 利用側の書き味
+
+アプリの実装は次のように書ける。
+
+```kotlin
+override fun onJoin(member: Member<String>) {
+    broadcast(ChatEvent.Joined(member.data, members.size))
+}
+```
+
+`context.` が全行から消える。Colyseus（TypeScript）の `Room` を継承する形と同じで、
+「部屋のクラスを書いている」という感覚がそのままコードの見た目になる。
+
+### 操作の集合そのものは `RoomContext` に残っている
+
+抽象クラスにしたからといって `RoomContext` を消したわけではない。`Room` の内部クラス `Context` が
+実装し、`RoomHandler` はそれへ委譲するだけである。つまり「ライブラリがハンドラに許す操作」の一覧は
+`RoomContext` という 1 つのインターフェースに集まったままで、抽象クラスは書き味のための薄い皮に
+とどまっている。テストで `RoomContext` を差し替えることもできる。
+
+### `lateinit` の露出範囲
+
+`context` は `internal` なので、`foyer-core` の外からは見えない。利用者が未初期化の `context` を
+触る経路は無い。注入は `Room` の `init` の中で、`launch` より前に行う。`launch` はディスパッチ
+されるだけで即座には走らないが、順序を明示しておくことで「フックが呼ばれるときには必ず注入済み」が
+コードを読むだけで分かる。
+
+## トレードオフ
+
+### ライフサイクルフックが `public` になる
+
+Kotlin の `protected` は「サブクラス本体からのみ」呼べる可視性である。`Room`（別クラス、別モジュールから
+見れば `foyer-core` の内部）が `handler.onJoin(...)` を呼ぶ必要がある以上、フックを `protected` には
+できない。したがって `accepts` / `onJoin` / `onMessage` / `onLeave` / `onTimeout` はすべて `public`。
+
+その結果、利用者が `myRoom.onJoin(member)` を外から直接呼べる穴が残る。呼べば名簿を経由しない
+イベントが飛び、Actor の直列性の外でハンドラの状態が変わる。ただし Colyseus も Android の
+ライフサイクルメソッドも同じ形で、実害は想定していない。
+
+### 委譲メソッドが二重定義になる
+
+`RoomContext` と `RoomHandler` に同じシグネチャが 2 度書かれる。操作を増やすときは 2 箇所を直す。
+現状 8 個（`members` / `broadcast` の 2 種 / `send` / `scheduleTimeout` / `cancelTimeout` /
+`closeRoom` / `now`）で、増える見込みも薄いので許容する。
+
+### 単一継承を消費する
+
+利用者は `RoomHandler` を継承するので、別の基底クラスを持つクラスを部屋にはできない。
+Kotlin ではドメインクラスが基底クラスを持つことは稀なので、実用上の制約にはならないと判断した。

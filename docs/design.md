@@ -2,6 +2,11 @@
 
 作成日: 2026-09-02
 
+> **この設計は meguminohito-game から foyer を切り出す過程で書かれたものである。**
+> 実装の途中で判断が変わった箇所があり、この文書は 0.1.0 の実装と完全には一致しない。
+> 変わった判断とその理由は [adr/](adr/) に 1 判断 1 ファイルで残してある。
+> 実装と食い違う記述には、以下でその都度 ADR への参照を付けた。**最終的な正はコードと ADR である。**
+
 ## 1. 背景と目的
 
 め組のひとゲームのサーバーには、部屋の Actor・Matchmaker・WebSocket 配線という
@@ -47,7 +52,8 @@ Kotlin で Actor を書く場合、Channel ループを手書きするのが現�
 - Kotlin Multiplatform 対応（JVM のみ）
 
 いずれも本ゲームが必要としない。`accepts()` がアプリ実装であるため、
-room id 指定は後から `assign(member, filter)` として非破壊的に追加できる。
+room id 指定は後から `assign` に部屋の絞り込みを渡す形で非破壊的に追加できる
+（実装した `assign` の引数は `(member, outbound)` の 2 つである）。
 
 ## 3. アーキテクチャ
 
@@ -118,7 +124,23 @@ interface RoomContext<D, E> {
 述語はアプリが書くので、ライブラリは依然として `D` を読まない。
 
 `now()` を提供するのは、タイマーと時刻が同じ時間源を共有することを保証するため。
-テストでは仮想時間になり、利用側が `{ testScheduler.currentTime }` を手で注入する必要がなくなる。
+
+**`now()` の時間源は注入する（実装時の変更）。** 当初この節は「テストでは仮想時間になり、
+利用側が `{ testScheduler.currentTime }` を手で注入する必要がなくなる」と書いていたが、これは実現できない。
+仮想時間を取れる `TestCoroutineScheduler` は `kotlinx-coroutines-test`（テスト専用アーティファクト）の型で、
+`core` の本番コードから参照できないためである。
+
+実装では `Matchmaker` のコンストラクタ第 2 引数に `timeSource: () -> Long = System::currentTimeMillis` を置き、
+`Matchmaker` が `Room` へ、`Room` が `RoomContext.now()` へ配っている。
+利用側はテストで Matchmaker を組み立てる 1 箇所だけ `{ testScheduler.currentTime }` を渡せばよく、
+部屋ごとに注入する必要はない。
+
+```kotlin
+val matchmaker = Matchmaker<String, Say, ChatEvent>(
+    parentScope = backgroundScope,
+    timeSource = { testScheduler.currentTime },
+) { ChatRoom() }
+```
 
 ### RoomHandler — アプリが実装する状態機械
 
@@ -158,12 +180,16 @@ Kotlin の `protected` は別モジュールのライブラリ側から呼べな
 
 ```kotlin
 class Matchmaker<D, C, E>(
-    scope: CoroutineScope,
+    parentScope: CoroutineScope,
+    private val timeSource: () -> Long = System::currentTimeMillis,
     private val newRoom: () -> RoomHandler<D, C, E>,
 ) {
     suspend fun assign(member: Member<D>, outbound: SendChannel<E>): Room<D, C, E>
 }
 ```
+
+第 2 引数の `timeSource` が `RoomContext.now()` の時間源で、Matchmaker が各 Room へ配る
+（前述の RoomContext の項「`now()` の時間源は注入する」を参照）。
 
 `newRoom` を工場として受け取ることで、Matchmaker は「部屋を新しく作る」ことは知っていても、
 それがどんな部屋かは知らない。本ゲームでは `{ MeguminoHitoRoom(topics, random) }` を渡す。
@@ -196,8 +222,20 @@ class Matchmaker<D, C, E>(
        └─ Room scope
 ```
 
-各 Room が自分の `CoroutineScope` を持つ。`closeRoom()` はスコープを cancel するだけでよく、
-タイマーは子なので自動的に停止する。タイマー Job の手動管理（`timer?.cancel()`）が不要になる。
+各 Room が自分の `CoroutineScope` を持つ。タイマーは部屋のスコープの子なので、
+部屋のスコープが終われば自動的に停止する。
+
+**ただし `closeRoom()` はスコープを cancel しない（実装時の変更）。** 当初は
+「`closeRoom()` はスコープを cancel するだけでよく、タイマー Job の手動管理（`timer?.cancel()`）が
+不要になる」と書いていたが、実装ではどちらも残った。
+
+- `closeRoom()` は Actor 自身のフックから呼ばれるため、そこで `scope.cancel()` すると
+  正常な終了が自分自身のキャンセルになる。実装は `closed` フラグを立てて `commands.close()` するだけにし、
+  Actor がループを打ち切り、`finally` で後始末をしてから最後に `scope.cancel()` する
+  （[ADR 0005](adr/0005-scope-per-room.md)、[ADR 0007](adr/0007-no-obsolete-actor.md)）
+- `scheduleTimeout` は同時に 1 本しかタイマーを持たない仕様なので、張り替え時の
+  `timer?.cancel()` は残る。加えて、すでに発火して Channel に積まれた `Timeout` は cancel では
+  取り消せないため、世代番号 `phaseId` による照合が要る（[ADR 0008](adr/0008-timer-generation.md)）
 
 `SupervisorJob` にするのは、1 つの部屋の異常終了が他の部屋を巻き込まないようにするため。
 通常の `Job` では例外が親へ伝播し、サーバー上の全部屋が停止する。
@@ -266,17 +304,31 @@ WebSocket へのアップグレードを行わない。
 
 1. `identify(call)` を評価。`null` なら 400 を返して終了
 2. WebSocket へアップグレード
-3. `MemberId` を採番し、`OverflowPolicy` に従った outbound Channel と送信コルーチンを起動
-4. `matchmaker.assign(member, outbound)` で部屋を得る
-5. 受信ループ。`receiveDeserialized<C>()` の結果を Room へ転送する
-   デシリアライズ失敗（`WebsocketDeserializeException` / `SerializationException`）は無視して接続を維持する
-6. `finally` で Room に Leave を送り、outbound を閉じ、送信コルーチンを cancel する
+3. `contentConverter` が未設定なら、その場で `CloseReason.Codes.INTERNAL_ERROR` を返して接続を閉じる
+   （実装時に追加。未設定だと `receiveDeserialized` がフレームを読まずに毎回即座に例外を投げるため、
+   5 の「解釈できないフレームは捨てる」に任せると CPU busy loop になる）
+4. `MemberId` を採番し、`OverflowPolicy` に従った outbound Channel と送信コルーチンを起動
+5. `matchmaker.assign(member, outbound)` で部屋を得る
+6. 受信ループ。`receiveDeserialized<C>()` の結果を Room へ転送する。
+   解釈できないフレームは無視して接続を維持する。**捕まえるのは特定の例外型ではない。**
+   `contentConverter` は利用側が選ぶので、投げる例外の型をライブラリは知り得ない。実装は
+   `Exception` を広く捕まえたうえで、`CancellationException`（コルーチンのキャンセル）と
+   `WebsocketConverterNotFoundException`（フレームに依存しない設定エラー）だけは再送出し、
+   `ClosedReceiveChannelException` はループの終了として扱う
+7. `finally` で Room に Leave を送り、outbound を閉じ、送信コルーチンを cancel する。
+   `assign` が `RoomRejectedFirstMemberException` を投げた場合もこの後始末を通る
 
 ### 直列化はライブラリが持たない
 
 `install(WebSockets) { contentConverter = ... }` は利用側が行う。
 ライブラリは `receiveDeserialized` / `sendSerialized` を呼ぶだけで、
 kotlinx.serialization にも特定のフォーマットにも依存しない。README に前提として明記する。
+
+正確には、`ktor` モジュールは `WebsocketConverterNotFoundException` を名指しで捕まえるために
+`io.ktor:ktor-serialization` に依存している。これは `WebsocketContentConverter` という抽象を定義する
+Ktor 側の基盤モジュールであって、kotlinx-serialization には依存しない（依存するのは
+`ktor-serialization-kotlinx-*` の系列）。「直列化を持たない」という主張は崩れていない
+（[ADR 0001](adr/0001-two-modules.md)）。
 
 ## 7. め組のひとゲームへの適用
 
@@ -299,7 +351,8 @@ kotlinx.serialization にも特定のフォーマットにも依存しない。R
 - `ErrorCode.ALREADY_JOINED` と `ErrorCode.NOT_JOINED`（中間状態が消えるため発生しえない）
 - `Sockets.kt` の `player` / `room` の nullable 管理
 - `@Volatile var isClosed`
-- `phaseId` の採番と照合
+- `phaseId` の採番と照合（ゲーム側から消えるだけで、ライブラリ内部には残る。
+  [ADR 0008](adr/0008-timer-generation.md)）
 
 削減はサーバー 819 行のうち約 230 行。
 
@@ -376,6 +429,9 @@ foyer/
     release.yml                タグ push: Central Portal へ公開
 ```
 
+このうち `build-logic/` と `.github/workflows/` は 0.1.0 のライブラリ本体を実装した後に追加する
+（`docs/implementation-plan.md` の Task 9・Task 10）。現時点のリポジトリにはまだ無い。
+
 - groupId: `io.github.saga-web-engineer`
 - artifactId: `foyer-core`, `foyer-ktor`
 - バージョンはルートで一元管理し、両モジュールを常に同一バージョンでリリースする
@@ -420,6 +476,9 @@ GPG 鍵と Portal のトークンは GitHub Secrets に置く。
   - なぜ Room ごとに `CoroutineScope` を持つか
   - なぜ識別を WebSocket アップグレード前に行うか
   - なぜ `kotlinx.coroutines.actor` を使わないか
+  - なぜタイマーの取り消しに世代番号が要るか（実装中に必要性が判明したため追加）
+
+実際に書いたものは [adr/0001](adr/0001-two-modules.md) 〜 [adr/0008](adr/0008-timer-generation.md)。
 
 ## 12. 関連
 
