@@ -1,3 +1,14 @@
+plugins {
+    id("foyer.published-library")
+}
+
+mavenPublishing {
+    pom {
+        name = "foyer-ktor"
+        description = "foyer-core を Ktor の WebSocket ルーティングに配線するアダプタ"
+    }
+}
+
 dependencies {
     // 利用者が RoomHandler や Member に直接触れるため api にする。
     // implementation にすると利用側のコンパイルが型解決に失敗する

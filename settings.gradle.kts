@@ -1,4 +1,6 @@
 pluginManagement {
+    // 公開規約の convention plugin を composite build として取り込む
+    includeBuild("build-logic")
     repositories {
         mavenCentral()
         gradlePluginPortal()
