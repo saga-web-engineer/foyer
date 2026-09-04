@@ -111,6 +111,16 @@ fun Application.configureChat() {
 誰も入れる部屋を作れないまま部屋が増え続けてしまうため、`assign` は黙って再試行せず
 `RoomRejectedFirstMemberException` を投げて失敗する。
 
+### `assign` が投げるそのほかの例外
+
+`assign` は `AssignmentCancelledException` と `MatchmakerStoppedException` も投げうる。
+違いは **リトライしてよいか**。
+
+- `AssignmentCancelledException` — この割り当て 1 件だけが失敗した。Matchmaker 自体は生きているので、リトライしてよい
+- `MatchmakerStoppedException` — Matchmaker のコマンド処理ループが既に終わっている。もう回復しないので、リトライしても同じ結果になる
+
+詳細は [ADR 0007](docs/adr/0007-no-obsolete-actor.md) を参照。
+
 ### 識別は WebSocket アップグレードの前に行われる
 
 `identify` は `ApplicationCall` を受け取り、参加者データ `D` を返す。`null` を返すと **HTTP 400** で

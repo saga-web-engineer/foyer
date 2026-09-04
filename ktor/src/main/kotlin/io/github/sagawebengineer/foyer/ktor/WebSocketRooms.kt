@@ -133,7 +133,8 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
                 }
 
             try {
-                // matchmaker.assign は RoomRejectedFirstMemberException を投げうる。
+                // matchmaker.assign は RoomRejectedFirstMemberException / AssignmentCancelledException /
+                // MatchmakerStoppedException を投げうる。
                 // try の外に置くと、その例外パスだけ外側の finally（outbound.close() /
                 // sender.cancel()）を素通りしてしまい、後始末が ktor のセッション破棄に暗黙に
                 // 依存する（テストされていない前提になる）。ここに入れて後始末を確実にする

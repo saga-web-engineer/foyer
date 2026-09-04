@@ -260,12 +260,23 @@ Matchmaker と Room の間は `CompletableDeferred<Boolean>` で往復する。
   無いので drain では拾えない。ループ本体の `catch` が `completeExceptionally(原因)` してから
   例外を伝播させる
 
-Matchmaker 側の守り方はこれと**非対称**である。Room の問題が「積まれたまま処理されないコマンド」
-なのに対し、Matchmaker の問題は「処理中に失敗したコマンド」だから。`handleAssign` はアプリのコードを
-2 か所（工場の `newRoom()` と部屋の `accepts()`）で踏むので、そこで投げられるとループごと死に、
-誰も閉じない `commands` に以後の `assign` が溜まり続ける。対処はループ末尾の `finally` ではなく、
-コマンド 1 件ごとの `try`（`assignGuarded`）で、失敗をその割り当ての呼び出し元へ転送して
-ループを次へ進める。「1 件の失敗が他を巻き込まない」は `SupervisorJob`（部屋どうしの隔離）と
+Matchmaker 側も共通なのは目的である。`Channel` を閉じ、待たせている相手に必ず決着をつけてから終わる。
+非対称なのは決着の中身と置き場所の 2 点だけ。
+
+- **決着の中身。** Room は `complete(false)`（拒否。処理されなかっただけで異常ではない）。
+  Matchmaker は `MatchmakerStoppedException`（この Matchmaker はもう回復しないという失敗）
+- **置き場所。** Room はループ本体の `finally`。Matchmaker は Job の `invokeOnCompletion`（完了フック）。
+  Matchmaker のループは `launch` した本体が一度も走らないまま cancel されることがあり
+  （親スコープの解体が最初のディスパッチより早い場合）、そのときは `finally` を通らないが、
+  Job は必ず完了するので完了フックなら通る
+
+`handleAssign` はアプリのコードを 2 か所（工場の `newRoom()` と部屋の `accepts()`）で踏むので、
+そこで投げられるとループが死にうる。守りは 2 段構え。まずコマンド 1 件ごとの `try`（`assignGuarded`）が
+1 件の失敗でループを死なせない。「自分が畳まれる合図」かどうかは `CancellationException` という型では
+判別せず `ensureActive()` で判定し、アプリのフック由来と分かれば `AssignmentCancelledException` に
+包み替えてその 1 件だけを失敗させる。それでもループが終わったときは、Job の完了フック
+（`settleAbandonedCommands`）が、残っている・後から積まれる `assign` に `MatchmakerStoppedException` で
+決着をつける。「1 件の失敗が他を巻き込まない」は `SupervisorJob`（部屋どうしの隔離）と
 `assignGuarded`（割り当てどうしの隔離）の 2 段で担保される
 （[ADR 0007](adr/0007-no-obsolete-actor.md)）。
 
@@ -331,8 +342,9 @@ WebSocket へのアップグレードを行わない。
    `WebsocketConverterNotFoundException`（フレームに依存しない設定エラー）だけは再送出し、
    `ClosedReceiveChannelException` はループの終了として扱う
 7. `finally` で Room に Leave を送り、outbound を閉じ、送信コルーチンを cancel する。
-   `assign` が例外を投げた場合（`RoomRejectedFirstMemberException` のほか、工場や `accepts()` が
-   投げたものが伝播してくる）もこの後始末を通る
+   `assign` が例外を投げた場合（`RoomRejectedFirstMemberException`・`AssignmentCancelledException`・
+   `MatchmakerStoppedException` のほか、工場や `accepts()` が投げたものがそのまま伝播してくる場合もある）
+   もこの後始末を通る
 
 ### 直列化はライブラリが持たない
 
