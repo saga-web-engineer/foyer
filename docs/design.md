@@ -261,7 +261,7 @@ Matchmaker と Room の間は `CompletableDeferred<Boolean>` で往復する。
   例外を伝播させる
 
 Matchmaker 側も共通なのは目的である。`Channel` を閉じ、待たせている相手に必ず決着をつけてから終わる。
-非対称なのは決着の中身と置き場所の 2 点だけ。
+非対称なのは 3 点。
 
 - **決着の中身。** Room は `complete(false)`（拒否。処理されなかっただけで異常ではない）。
   Matchmaker は `MatchmakerStoppedException`（この Matchmaker はもう回復しないという失敗）
@@ -269,6 +269,12 @@ Matchmaker 側も共通なのは目的である。`Channel` を閉じ、待た�
   Matchmaker のループは `launch` した本体が一度も走らないまま cancel されることがあり
   （親スコープの解体が最初のディスパッチより早い場合）、そのときは `finally` を通らないが、
   Job は必ず完了するので完了フックなら通る
+- **資源解放の有無。** Room の `finally` は決着に加えて `outbounds` の close と clear、`roster.clear()`、
+  `scope.cancel()` まで行う。Matchmaker の完了フックが触るのは `Channel` と `CompletableDeferred` だけである。
+  部屋一覧は Actor が単独で所有する状態なので、ループの外から触れば直列性が壊れるため。
+  結果として `Error` でループが死んだとき、スコープの `SupervisorJob` は生きたままで既存の部屋も動き続ける。
+  **生きている部屋を巻き添えにしないという意味では妥当な挙動である**が、その部屋はもう Matchmaker から
+  到達できない。回収されるのは親スコープを cancel したときになる（詳細は [ADR 0007](adr/0007-no-obsolete-actor.md)）
 
 `handleAssign` はアプリのコードを 2 か所（工場の `newRoom()` と部屋の `accepts()`）で踏むので、
 そこで投げられるとループが死にうる。守りは 2 段構え。まずコマンド 1 件ごとの `try`（`assignGuarded`）が

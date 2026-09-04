@@ -117,7 +117,8 @@ fun Application.configureChat() {
 違いは **リトライしてよいか**。
 
 - `AssignmentCancelledException` — この割り当て 1 件だけが失敗した。Matchmaker 自体は生きているので、リトライしてよい
-- `MatchmakerStoppedException` — Matchmaker のコマンド処理ループが既に終わっている。もう回復しないので、リトライしても同じ結果になる
+- `MatchmakerStoppedException` — Matchmaker のコマンド処理ループが既に終わっている。もう回復しないので、リトライしても同じ結果になる。
+  ただし既存の部屋は道連れにしない。その時点で動いている部屋はそのまま動き続けるが、もう Matchmaker からは到達できない
 
 詳細は [ADR 0007](docs/adr/0007-no-obsolete-actor.md) を参照。
 
