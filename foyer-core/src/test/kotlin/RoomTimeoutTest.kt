@@ -10,12 +10,12 @@ class RoomTimeoutTest {
     private suspend fun Room<String, String, String>.joinAndAwait(memberId: String) {
         assertTrue(
             join(Member(MemberId(memberId), memberId), OverflowPolicy.Unbounded.createChannel()),
-            "$memberId の入室が拒否された",
+            "$memberId was refused",
         )
     }
 
     @Test
-    fun `予約した時間が経つと onTimeout が呼ばれる`() =
+    fun `onTimeout fires once the scheduled duration passes`() =
         runTest {
             val handler =
                 TestRoomHandler(capacity = 2, onJoinAction = { schedule(30.seconds) })
@@ -38,7 +38,7 @@ class RoomTimeoutTest {
         }
 
     @Test
-    fun `予約し直すと古いタイマーは発火しない`() =
+    fun `rescheduling stops the previous timer from firing`() =
         runTest {
             val handler =
                 TestRoomHandler(capacity = 3, onJoinAction = { schedule(30.seconds) })
@@ -65,7 +65,7 @@ class RoomTimeoutTest {
         }
 
     @Test
-    fun `cancelTimeout の後は発火しない`() =
+    fun `nothing fires after cancelTimeout`() =
         runTest {
             val handler =
                 TestRoomHandler(
@@ -81,15 +81,15 @@ class RoomTimeoutTest {
                 )
 
             room.joinAndAwait("first")
-            room.submit(MemberId("first"), "やめて")
+            room.submit(MemberId("first"), "stop")
             testScheduler.advanceTimeBy(60_000)
             testScheduler.runCurrent()
 
-            assertEquals(listOf("onJoin:first", "onMessage:first:やめて"), handler.calls)
+            assertEquals(listOf("onJoin:first", "onMessage:first:stop"), handler.calls)
         }
 
     @Test
-    fun `onTimeout の中で予約し直しても多重発火しない`() =
+    fun `rescheduling inside onTimeout does not fire twice`() =
         runTest {
             val handler =
                 TestRoomHandler(
@@ -112,7 +112,7 @@ class RoomTimeoutTest {
         }
 
     @Test
-    fun `now はタイマーと同じ時間源を返す`() =
+    fun `now reads the same time source as the timers`() =
         runTest {
             val observed = mutableListOf<Long>()
             val handler =

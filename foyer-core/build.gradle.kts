@@ -5,7 +5,8 @@ plugins {
 mavenPublishing {
     pom {
         name = "foyer-core"
-        description = "部屋 = 1 コルーチンの Actor として WebSocket ルームを管理する、依存の少ない Kotlin ライブラリ"
+        description =
+            "Room management for Kotlin servers. One room is one coroutine, so you write no locks."
     }
 }
 

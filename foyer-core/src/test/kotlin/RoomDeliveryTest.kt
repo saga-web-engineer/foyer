@@ -13,12 +13,12 @@ class RoomDeliveryTest {
     ) {
         assertTrue(
             join(Member(MemberId(memberId), memberId), outbound),
-            "$memberId の入室が拒否された",
+            "$memberId was refused",
         )
     }
 
     @Test
-    fun `broadcast は名簿の全員に届く`() =
+    fun `broadcast reaches everyone on the roster`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
@@ -37,15 +37,15 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("second", secondOutbound)
 
-            room.submit(MemberId("first"), "みんなへ")
+            room.submit(MemberId("first"), "to everyone")
             testScheduler.runCurrent()
 
-            assertEquals("みんなへ", firstOutbound.receive())
-            assertEquals("みんなへ", secondOutbound.receive())
+            assertEquals("to everyone", firstOutbound.receive())
+            assertEquals("to everyone", secondOutbound.receive())
         }
 
     @Test
-    fun `述語つき broadcast は条件に合う参加者にだけ届く`() =
+    fun `broadcast with a predicate reaches only the members it selects`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
@@ -66,22 +66,22 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("second", secondOutbound)
 
-            room.submit(MemberId("first"), "自分以外へ")
+            room.submit(MemberId("first"), "to the others")
             testScheduler.runCurrent()
 
-            assertEquals("自分以外へ", secondOutbound.receive())
+            assertEquals("to the others", secondOutbound.receive())
             assertTrue(firstOutbound.tryReceive().isFailure)
         }
 
     @Test
-    fun `send は指定した参加者にだけ届く`() =
+    fun `send reaches only the member it names`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val handler =
                 TestRoomHandler(
                     capacity = 2,
-                    onMessageAction = { sender, message -> sendTo(sender.id, "返信:$message") },
+                    onMessageAction = { sender, message -> sendTo(sender.id, "reply:$message") },
                 )
             val room =
                 Room<String, String, String>(
@@ -93,15 +93,15 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("second", secondOutbound)
 
-            room.submit(MemberId("first"), "こんにちは")
+            room.submit(MemberId("first"), "hello")
             testScheduler.runCurrent()
 
-            assertEquals("返信:こんにちは", firstOutbound.receive())
+            assertEquals("reply:hello", firstOutbound.receive())
             assertTrue(secondOutbound.tryReceive().isFailure)
         }
 
     @Test
-    fun `送信先が閉じている参加者は離脱として扱われる`() =
+    fun `a member whose outbound is closed is treated as having left`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
@@ -121,17 +121,22 @@ class RoomDeliveryTest {
             room.joinAndAwait("second", secondOutbound)
             secondOutbound.close()
 
-            room.submit(MemberId("first"), "みんなへ")
+            room.submit(MemberId("first"), "to everyone")
             testScheduler.runCurrent()
 
             assertEquals(
-                listOf("onJoin:first", "onJoin:second", "onMessage:first:みんなへ", "onLeave:second"),
+                listOf(
+                    "onJoin:first",
+                    "onJoin:second",
+                    "onMessage:first:to everyone",
+                    "onLeave:second",
+                ),
                 handler.calls,
             )
         }
 
     @Test
-    fun `Disconnect ではバッファが溢れた参加者が離脱として扱われる`() =
+    fun `under Disconnect an overflowing member is treated as having left`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val slowOutbound = OverflowPolicy.Disconnect.createChannel<String>(bufferSize = 1)
@@ -150,15 +155,15 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("slow", slowOutbound)
 
-            room.submit(MemberId("first"), "1 通目")
-            room.submit(MemberId("first"), "2 通目")
+            room.submit(MemberId("first"), "message 1")
+            room.submit(MemberId("first"), "message 2")
             testScheduler.runCurrent()
 
             assertEquals("onLeave:slow", handler.calls.last())
         }
 
     @Test
-    fun `DropOldest ではバッファが溢れても離脱にならない`() =
+    fun `under DropOldest an overflowing member stays in the room`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val slowOutbound = OverflowPolicy.DropOldest.createChannel<String>(bufferSize = 1)
@@ -177,24 +182,24 @@ class RoomDeliveryTest {
             room.joinAndAwait("first", firstOutbound)
             room.joinAndAwait("slow", slowOutbound)
 
-            room.submit(MemberId("first"), "1 通目")
-            room.submit(MemberId("first"), "2 通目")
+            room.submit(MemberId("first"), "message 1")
+            room.submit(MemberId("first"), "message 2")
             testScheduler.runCurrent()
 
             assertEquals(
                 listOf(
                     "onJoin:first",
                     "onJoin:slow",
-                    "onMessage:first:1 通目",
-                    "onMessage:first:2 通目",
+                    "onMessage:first:message 1",
+                    "onMessage:first:message 2",
                 ),
                 handler.calls,
             )
-            assertEquals("2 通目", slowOutbound.receive())
+            assertEquals("message 2", slowOutbound.receive())
         }
 
     @Test
-    fun `名簿にいない参加者への send は何も起きない`() =
+    fun `send to someone not on the roster does nothing`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val handler =
@@ -211,10 +216,10 @@ class RoomDeliveryTest {
 
             room.joinAndAwait("first", firstOutbound)
 
-            room.submit(MemberId("first"), "宛先なし")
+            room.submit(MemberId("first"), "nobody")
             testScheduler.runCurrent()
 
-            assertEquals(listOf("onJoin:first", "onMessage:first:宛先なし"), handler.calls)
+            assertEquals(listOf("onJoin:first", "onMessage:first:nobody"), handler.calls)
             assertTrue(firstOutbound.tryReceive().isFailure)
         }
 }

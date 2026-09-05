@@ -5,7 +5,7 @@ plugins {
 mavenPublishing {
     pom {
         name = "foyer-ktor"
-        description = "foyer-core を Ktor の WebSocket ルーティングに配線するアダプタ"
+        description = "Wires foyer-core into Ktor's WebSocket routing."
     }
 }
 

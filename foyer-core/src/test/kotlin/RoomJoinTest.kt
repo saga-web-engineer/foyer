@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 class RoomJoinTest {
     @Test
-    fun `accepts が true なら入室が受理され onJoin が呼ばれる`() =
+    fun `a true from accepts admits the member and calls onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -22,7 +22,7 @@ class RoomJoinTest {
 
             val accepted =
                 room.join(
-                    Member(MemberId("first"), "いちばん"),
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
 
@@ -31,7 +31,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `accepts が false なら入室が拒否され onJoin は呼ばれない`() =
+    fun `a false from accepts refuses the member and skips onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 1)
             val room =
@@ -41,13 +41,13 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
             room.join(
-                Member(MemberId("first"), "いちばん"),
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
             )
 
             val accepted =
                 room.join(
-                    Member(MemberId("second"), "にばん"),
+                    Member(MemberId("second"), "second"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
 
@@ -56,7 +56,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `名簿は入室順を保つ`() =
+    fun `the roster keeps join order`() =
         runTest {
             val handler = TestRoomHandler(capacity = 3)
             val room =
@@ -81,7 +81,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `onJoin の時点で名簿に本人が入っている`() =
+    fun `the roster already contains the member inside onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -92,7 +92,7 @@ class RoomJoinTest {
                 )
 
             room.join(
-                Member(MemberId("first"), "いちばん"),
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
             )
 
@@ -100,7 +100,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `onLeave の時点で名簿から本人が抜けている`() =
+    fun `the roster no longer contains the member inside onLeave`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -122,7 +122,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `同じ参加者の退室を二度送っても onLeave は一度しか呼ばれない`() =
+    fun `leaving twice calls onLeave once`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -132,7 +132,7 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
             room.join(
-                Member(MemberId("first"), "いちばん"),
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
             )
 
@@ -144,7 +144,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `名簿にいない参加者からのメッセージは onMessage を呼ばない`() =
+    fun `a message from someone not on the roster does not call onMessage`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -154,14 +154,14 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
-            room.submit(MemberId("unknown"), "こんにちは")
+            room.submit(MemberId("unknown"), "hello")
             testScheduler.runCurrent()
 
             assertEquals(emptyList(), handler.calls)
         }
 
     @Test
-    fun `定員を超える同時入室があっても定員は守られる`() =
+    fun `concurrent joins beyond capacity still respect the limit`() =
         runTest {
             val handler = TestRoomHandler(capacity = 5)
             val room =

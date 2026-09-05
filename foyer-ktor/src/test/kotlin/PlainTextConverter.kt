@@ -23,9 +23,9 @@ class PlainTextConverter : WebsocketContentConverter {
         typeInfo: TypeInfo,
         content: Frame,
     ): Any {
-        require(content is Frame.Text) { "テキストフレームではありません" }
+        require(content is Frame.Text) { "not a text frame" }
         val text = content.readText()
-        require(text.isNotEmpty()) { "空のフレームは解釈できません" }
+        require(text.isNotEmpty()) { "cannot decode an empty frame" }
         return text
     }
 

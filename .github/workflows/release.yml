@@ -20,18 +20,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: タグと VERSION_NAME が一致することを確かめる
+      - name: Check the tag matches VERSION_NAME
         run: |
           tag_version="${GITHUB_REF_NAME#v}"
           declared_version="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
           if [ "$tag_version" != "$declared_version" ]; then
-            echo "タグ ${GITHUB_REF_NAME} と gradle.properties の VERSION_NAME=${declared_version} が一致しません" >&2
-            echo "タグを打つ前に VERSION_NAME を上げてください（SNAPSHOT を外すのもここです）" >&2
+            echo "Tag ${GITHUB_REF_NAME} does not match VERSION_NAME=${declared_version} in gradle.properties" >&2
+            echo "Bump VERSION_NAME, and drop the SNAPSHOT suffix, before tagging" >&2
             exit 1
           fi
           case "$declared_version" in
             *-SNAPSHOT)
-              echo "VERSION_NAME=${declared_version} は SNAPSHOT です。リリースタグから公開できません" >&2
+              echo "VERSION_NAME=${declared_version} is a SNAPSHOT and cannot be released" >&2
               exit 1
               ;;
           esac
