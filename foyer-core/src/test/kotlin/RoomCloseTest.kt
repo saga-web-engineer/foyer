@@ -1,8 +1,9 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.runTest
@@ -25,17 +26,15 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             room.submit(MemberId("first"), "閉じて")
             testScheduler.runCurrent()
 
+            assertTrue(room.isClosed)
             assertFalse(room.submit(MemberId("first"), "まだ生きてる？"))
             assertFalse(room.leave(MemberId("first")))
         }
@@ -53,9 +52,7 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(Member(MemberId("first"), "いちばん"), outbound, accepted)
-            accepted.await()
+            room.join(Member(MemberId("first"), "いちばん"), outbound)
 
             room.submit(MemberId("first"), "閉じて")
             testScheduler.runCurrent()
@@ -79,13 +76,10 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             room.submit(MemberId("first"), "閉じて")
             testScheduler.runCurrent()
@@ -105,25 +99,24 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val firstAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                firstAccepted,
             )
-            firstAccepted.await()
 
             room.submit(MemberId("first"), "閉じて")
-            val pendingAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("late"), "おそい"),
-                OverflowPolicy.Unbounded.createChannel(),
-                pendingAccepted,
-            )
+            // UNDISPATCHED なので Actor が閉じるより先に入室要求が積まれる
+            val pending =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    room.join(
+                        Member(MemberId("late"), "おそい"),
+                        OverflowPolicy.Unbounded.createChannel(),
+                    )
+                }
 
             testScheduler.runCurrent()
 
-            assertFalse(pendingAccepted.await())
+            assertFalse(pending.await())
         }
 
     @Test
@@ -155,13 +148,10 @@ class RoomCloseTest {
                 )
 
             for (room in listOf(failingRoom, healthyRoom)) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
+                room.join(
                     Member(MemberId("first"), "いちばん"),
                     OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
                 )
-                accepted.await()
             }
 
             failingRoom.submit(MemberId("first"), "壊して")

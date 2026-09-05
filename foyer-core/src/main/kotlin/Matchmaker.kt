@@ -164,8 +164,7 @@ public class Matchmaker<D, C, E>(
 
     private suspend fun handleAssign(command: MatchmakerCommand.Assign<D, C, E>) {
         for (room in rooms.toList()) {
-            val accepted = CompletableDeferred<Boolean>()
-            if (room.offerJoin(command.member, command.outbound, accepted) && accepted.await()) {
+            if (room.join(command.member, command.outbound)) {
                 command.assigned.complete(room)
                 return
             }
@@ -174,9 +173,7 @@ public class Matchmaker<D, C, E>(
         val room = Room(scope, newRoom(), timeSource)
         room.job.invokeOnCompletion { commands.trySend(MatchmakerCommand.Forget(room)) }
 
-        val accepted = CompletableDeferred<Boolean>()
-        room.offerJoin(command.member, command.outbound, accepted)
-        if (accepted.await()) {
+        if (room.join(command.member, command.outbound)) {
             rooms += room
             command.assigned.complete(room)
         } else {

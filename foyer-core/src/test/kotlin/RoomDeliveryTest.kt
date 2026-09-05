@@ -1,6 +1,5 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -12,9 +11,10 @@ class RoomDeliveryTest {
         memberId: String,
         outbound: Channel<String>,
     ) {
-        val accepted = CompletableDeferred<Boolean>()
-        offerJoin(Member(MemberId(memberId), memberId), outbound, accepted)
-        assertTrue(accepted.await(), "$memberId の入室が拒否された")
+        assertTrue(
+            join(Member(MemberId(memberId), memberId), outbound),
+            "$memberId の入室が拒否された",
+        )
     }
 
     @Test

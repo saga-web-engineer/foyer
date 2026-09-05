@@ -37,10 +37,10 @@ internal sealed interface RoomCommand<D, C, E> {
  * 名簿・送信先・タイマーをこのクラスが単独で所有し、外部からは [Channel] 経由でしか触れない。
  * コマンドを直列に処理するのでロックは要らない。
  */
-public class Room<D, C, E> internal constructor(
+public class Room<D, C, E>(
     parentScope: CoroutineScope,
     private val handler: RoomHandler<D, C, E>,
-    private val timeSource: () -> Long,
+    private val timeSource: () -> Long = System::currentTimeMillis,
 ) {
     init {
         // 資源を作る前に押さえる
@@ -54,6 +54,8 @@ public class Room<D, C, E> internal constructor(
     private val outbounds = mutableMapOf<MemberId, SendChannel<E>>()
     private var timer: Job? = null
     private var phaseId = 0L
+
+    @Volatile
     private var closed = false
 
     init {
@@ -62,6 +64,20 @@ public class Room<D, C, E> internal constructor(
 
     internal val job: Job
         get() = checkNotNull(scope.coroutineContext[Job])
+
+    /** 部屋が終了しているか。 */
+    public val isClosed: Boolean
+        get() = closed
+
+    /** 入室を打診する。[RoomHandler.accepts] が断ったか部屋が閉じていれば false。 */
+    public suspend fun join(
+        member: Member<D>,
+        outbound: SendChannel<E>,
+    ): Boolean {
+        val accepted = CompletableDeferred<Boolean>()
+        if (!commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess) return false
+        return accepted.await()
+    }
 
     /** メッセージを積む。部屋が閉じていれば false。 */
     public fun submit(
@@ -72,12 +88,6 @@ public class Room<D, C, E> internal constructor(
     /** 退室を積む。冪等。部屋が閉じていれば false。 */
     public fun leave(memberId: MemberId): Boolean =
         commands.trySend(RoomCommand.Leave(memberId)).isSuccess
-
-    internal fun offerJoin(
-        member: Member<D>,
-        outbound: SendChannel<E>,
-        accepted: CompletableDeferred<Boolean>,
-    ): Boolean = commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess
 
     private suspend fun runActor() {
         try {
@@ -91,6 +101,7 @@ public class Room<D, C, E> internal constructor(
                 if (closed) break
             }
         } finally {
+            closed = true
             commands.close()
             while (true) {
                 val pending = commands.tryReceive().getOrNull() ?: break

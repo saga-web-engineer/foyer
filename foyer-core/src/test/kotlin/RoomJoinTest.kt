@@ -1,6 +1,7 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,14 +20,13 @@ class RoomJoinTest {
                     timeSource = { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
-                OverflowPolicy.Unbounded.createChannel(),
-                accepted,
-            )
+            val accepted =
+                room.join(
+                    Member(MemberId("first"), "いちばん"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                )
 
-            assertTrue(accepted.await())
+            assertTrue(accepted)
             assertEquals(listOf("onJoin:first"), handler.calls)
         }
 
@@ -40,23 +40,18 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
-            val firstAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                firstAccepted,
-            )
-            firstAccepted.await()
-
-            val secondAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("second"), "にばん"),
-                OverflowPolicy.Unbounded.createChannel(),
-                secondAccepted,
             )
 
-            assertFalse(secondAccepted.await())
+            val accepted =
+                room.join(
+                    Member(MemberId("second"), "にばん"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                )
+
+            assertFalse(accepted)
             assertEquals(listOf("onJoin:first"), handler.calls)
         }
 
@@ -72,13 +67,7 @@ class RoomJoinTest {
                 )
 
             for (id in listOf("first", "second", "third")) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
-                    Member(MemberId(id), id),
-                    OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
-                )
-                accepted.await()
+                room.join(Member(MemberId(id), id), OverflowPolicy.Unbounded.createChannel())
             }
 
             assertEquals(
@@ -102,13 +91,10 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             assertEquals(listOf(listOf("first")), handler.rosterSnapshots)
         }
@@ -123,15 +109,8 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
             for (id in listOf("first", "second")) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
-                    Member(MemberId(id), id),
-                    OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
-                )
-                accepted.await()
+                room.join(Member(MemberId(id), id), OverflowPolicy.Unbounded.createChannel())
             }
             handler.rosterSnapshots.clear()
 
@@ -152,14 +131,10 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
+            room.join(
                 Member(MemberId("first"), "いちばん"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             room.leave(MemberId("first"))
             room.leave(MemberId("first"))
@@ -196,15 +171,15 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
+            // UNDISPATCHED なので 100 件を積み切ってから Actor が動く
             val results =
                 (1..100).map { index ->
-                    val accepted = CompletableDeferred<Boolean>()
-                    room.offerJoin(
-                        Member(MemberId("member-$index"), "$index"),
-                        OverflowPolicy.Unbounded.createChannel(),
-                        accepted,
-                    )
-                    accepted
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        room.join(
+                            Member(MemberId("member-$index"), "$index"),
+                            OverflowPolicy.Unbounded.createChannel(),
+                        )
+                    }
                 }
 
             assertEquals(5, results.count { it.await() })

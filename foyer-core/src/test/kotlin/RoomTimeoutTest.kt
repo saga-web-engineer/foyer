@@ -1,6 +1,5 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,13 +8,10 @@ import kotlin.time.Duration.Companion.seconds
 
 class RoomTimeoutTest {
     private suspend fun Room<String, String, String>.joinAndAwait(memberId: String) {
-        val accepted = CompletableDeferred<Boolean>()
-        offerJoin(
-            Member(MemberId(memberId), memberId),
-            OverflowPolicy.Unbounded.createChannel(),
-            accepted,
+        assertTrue(
+            join(Member(MemberId(memberId), memberId), OverflowPolicy.Unbounded.createChannel()),
+            "$memberId の入室が拒否された",
         )
-        assertTrue(accepted.await(), "$memberId の入室が拒否された")
     }
 
     @Test

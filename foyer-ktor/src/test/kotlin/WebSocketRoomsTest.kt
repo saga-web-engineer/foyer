@@ -49,8 +49,8 @@ class WebSocketRoomsTest {
                 install(WebSockets) { contentConverter = PlainTextConverter() }
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }
@@ -69,8 +69,8 @@ class WebSocketRoomsTest {
                 install(WebSockets) { contentConverter = PlainTextConverter() }
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }
@@ -91,8 +91,8 @@ class WebSocketRoomsTest {
                 install(WebSockets) { contentConverter = PlainTextConverter() }
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }
@@ -109,8 +109,8 @@ class WebSocketRoomsTest {
                 install(WebSockets) { contentConverter = PlainTextConverter() }
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }
@@ -133,8 +133,8 @@ class WebSocketRoomsTest {
                 install(WebSockets)
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }
@@ -156,8 +156,8 @@ class WebSocketRoomsTest {
                 install(WebSockets) { contentConverter = PlainTextConverter() }
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {
-                    webSocketRooms("/game", matchmaker) {
-                        identify { call -> call.request.queryParameters["nickname"] }
+                    webSocketRooms("/game", matchmaker) { call ->
+                        call.request.queryParameters["nickname"]
                     }
                 }
             }

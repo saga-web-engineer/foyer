@@ -1,10 +1,13 @@
 package io.github.sagawebengineer.foyer.ktor
 
+import io.github.sagawebengineer.foyer.DEFAULT_OUTBOUND_BUFFER_SIZE
 import io.github.sagawebengineer.foyer.Matchmaker
 import io.github.sagawebengineer.foyer.Member
 import io.github.sagawebengineer.foyer.MemberId
+import io.github.sagawebengineer.foyer.OverflowPolicy
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.WebsocketConverterNotFoundException
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.Hook
 import io.ktor.server.application.PipelineCall
@@ -42,18 +45,24 @@ private object IdentifyHook : Hook<suspend PipelineContext<Unit, PipelineCall>.(
  * [path] に WebSocket のエンドポイントを生やし、[matchmaker] が割り当てた部屋につなぐ。
  *
  * 直列化はライブラリの担当外なので、`install(WebSockets) { contentConverter = ... }` が前提。
+ *
+ * [identify] が `null` を返すと HTTP 400 で拒否し、アップグレードを行わない。
  */
 public inline fun <D, reified C : Any, reified E : Any> Route.webSocketRooms(
     path: String,
     matchmaker: Matchmaker<D, C, E>,
-    configure: RoomsConfig<D>.() -> Unit,
+    overflow: OverflowPolicy = OverflowPolicy.Disconnect,
+    outboundBufferSize: Int = DEFAULT_OUTBOUND_BUFFER_SIZE,
+    noinline identify: suspend (ApplicationCall) -> D?,
 ) {
     webSocketRooms(
         path = path,
         matchmaker = matchmaker,
         clientType = typeInfo<C>(),
         eventType = typeInfo<E>(),
-        config = RoomsConfig<D>().apply(configure),
+        overflow = overflow,
+        outboundBufferSize = outboundBufferSize,
+        identify = identify,
     )
 }
 
@@ -63,17 +72,17 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
     matchmaker: Matchmaker<D, C, E>,
     clientType: TypeInfo,
     eventType: TypeInfo,
-    config: RoomsConfig<D>,
+    overflow: OverflowPolicy,
+    outboundBufferSize: Int,
+    identify: suspend (ApplicationCall) -> D?,
 ) {
-    val identifier =
-        checkNotNull(config.identifier) { "webSocketRooms には identify { ... } の指定が必要です" }
     val memberDataKey = AttributeKey<Any>("foyer.member-data.$path")
 
     route(path) {
         install(
             createRouteScopedPlugin("FoyerIdentify") {
                 on(IdentifyHook) {
-                    val data = identifier(call)
+                    val data = identify(call)
                     if (data == null) {
                         call.respond(HttpStatusCode.BadRequest)
                         finish()
@@ -99,7 +108,7 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
             @Suppress("UNCHECKED_CAST")
             val data = call.attributes[memberDataKey] as D
             val member = Member(MemberId(UUID.randomUUID().toString()), data)
-            val outbound = config.overflow.createChannel<E>(config.outboundBufferSize)
+            val outbound = overflow.createChannel<E>(outboundBufferSize)
 
             val sender =
                 launch {
