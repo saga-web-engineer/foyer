@@ -3,30 +3,22 @@ package io.github.sagawebengineer.foyer
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 
-/** 送信バッファの既定サイズ。 */
+/** Default size of a member's outbound buffer. */
 public const val DEFAULT_OUTBOUND_BUFFER_SIZE: Int = 64
 
-/**
- * 受信の遅い参加者にどう振る舞うか。既定は [Disconnect]。
- *
- * 捨ててよいイベントかどうかはアプリにしか判断できないので、既定では捨てずに切断する。
- */
+/** What to do with a member that cannot keep up. */
 public enum class OverflowPolicy {
-    /** バッファが埋まったら送信に失敗させ、その参加者を切断する。 */
+    /** Fail the send and drop the member. */
     Disconnect,
 
-    /** バッファが埋まったら古いイベントを捨てる。毎回全量スナップショットを送るアプリ向け。 */
+    /** Discard the oldest event. For apps that send a full snapshot every time. */
     DropOldest,
 
-    /** バッファを無制限にする。メモリ使用量の責任は利用側が負う。 */
+    /** Never block, never drop. Memory use is the caller's responsibility. */
     Unbounded,
     ;
 
-    /**
-     * この方針に対応する送信 Channel を作る。
-     *
-     * @param bufferSize 送信バッファのサイズ。[Unbounded] では無視される
-     */
+    /** Creates the outbound channel for this policy. [bufferSize] is ignored by [Unbounded]. */
     public fun <E> createChannel(bufferSize: Int = DEFAULT_OUTBOUND_BUFFER_SIZE): Channel<E> =
         when (this) {
             Disconnect -> Channel(bufferSize, BufferOverflow.SUSPEND)

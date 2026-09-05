@@ -171,7 +171,7 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
-            // UNDISPATCHED なので 100 件を積み切ってから Actor が動く
+            // UNDISPATCHED queues all 100 before the actor runs
             val results =
                 (1..100).map { index ->
                     async(start = CoroutineStart.UNDISPATCHED) {

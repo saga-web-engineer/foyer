@@ -21,7 +21,7 @@ subprojects {
         }
     }
 
-    // toolchain との不一致で弾かれないよう揃える
+    // must match the toolchain or the compiler rejects it
     tasks.withType<JavaCompile>().configureEach {
         options.release.set(17)
     }

@@ -12,26 +12,21 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-/** 新しく作った部屋が最初の入室を拒否したときに投げられる。 */
+/** A newly created room refused its first member. */
 public class RoomRejectedFirstMemberException(
     message: String,
 ) : IllegalStateException(message)
 
-/**
- * コマンド処理ループが終了していて割り当てを処理できないときに投げられる。
- *
- * この [Matchmaker] は回復しない。既に動いている部屋は動き続けるが、到達できなくなる。
- */
+/** The command loop has stopped. It never recovers; existing rooms run on, unreachable. */
 public class MatchmakerStoppedException(
     message: String,
     cause: Throwable?,
 ) : IllegalStateException(message, cause)
 
 /**
- * フックが投げた [CancellationException] で割り当てが中断されたときに投げられる。
+ * A hook cancelled the assignment, wrapped so callers do not read it as their own cancellation.
  *
- * そのまま返すと呼び出し元が自分のキャンセルと取り違えるため包み替える。
- * 元の例外は `cause` をたどった先にある（直接の `cause` とは限らない）。
+ * The original throwable is somewhere down the `cause` chain, not necessarily the direct `cause`.
  */
 public class AssignmentCancelledException(
     message: String,
@@ -51,14 +46,11 @@ internal sealed interface MatchmakerCommand<D, C, E> {
 }
 
 /**
- * 部屋への自動割り当て。
+ * Assigns members to rooms, creating one when none will take them.
  *
- * 部屋一覧を持つが、[Room] と同じく入力を [Channel] 経由で直列に処理するのでロックは要らない。
- *
- * @param parentScope 親スコープ。cancel すると全部屋が終了する
- * @param timeSource [RoomContext.now] が返す時刻。テストでは `{ testScheduler.currentTime }` を渡す
- * @param newRoom 部屋の状態機械を作る。**呼ばれるたびに新しい [RoomHandler] を返すこと。**
- *   使い回すと 2 つ目の部屋を作る時点で失敗する
+ * @param parentScope cancelling it stops every room
+ * @param timeSource what [RoomContext.now] returns; pass `{ testScheduler.currentTime }` in tests
+ * @param newRoom must return a fresh [RoomHandler] on every call
  */
 public class Matchmaker<D, C, E>(
     parentScope: CoroutineScope,
@@ -82,7 +74,7 @@ public class Matchmaker<D, C, E>(
                     }
                 }
             }
-        // finally だと起動前に cancel されたとき通らない
+        // a finally block is skipped when the job is cancelled before it starts
         actor.invokeOnCompletion { cause -> settleAbandonedCommands(cause) }
     }
 
@@ -101,7 +93,7 @@ public class Matchmaker<D, C, E>(
             handleAssign(command)
         } catch (failure: Throwable) {
             try {
-                // フックも CancellationException を投げるので型では判別できない
+                // hooks throw CancellationException too, so the type alone proves nothing
                 currentCoroutineContext().ensureActive()
             } catch (cancellation: CancellationException) {
                 val stopped = stoppedException(cancellation)
@@ -118,8 +110,8 @@ public class Matchmaker<D, C, E>(
     private fun callerFacing(failure: Throwable): Throwable =
         if (failure is CancellationException) {
             AssignmentCancelledException(
-                "割り当ての処理が CancellationException で中断されました。" +
-                    "呼び出し元自身のキャンセルと取り違えないよう包み替えています",
+                "The assignment was interrupted by a CancellationException. " +
+                    "It is wrapped so you do not read it as your own cancellation.",
                 failure,
             )
         } else {
@@ -128,26 +120,21 @@ public class Matchmaker<D, C, E>(
 
     private fun stoppedException(cause: Throwable?): MatchmakerStoppedException =
         MatchmakerStoppedException(
-            "Matchmaker のコマンド処理ループが終了しているため、割り当てを処理できません",
+            "The Matchmaker command loop has stopped and cannot assign anyone.",
             cause,
         )
 
     /**
-     * 参加者を部屋に割り当てる。空いている部屋がなければ新しく作る。
+     * Assigns [member] to a room, creating one when none will take them.
      *
-     * `newRoom` と [RoomHandler.accepts] が投げた例外はそのまま呼び出し元へ伝わり、失敗するのは
-     * この 1 件だけ。ただし既存の部屋の [RoomHandler.accepts] が投げた場合、その部屋は終了するので
-     * 中にいた参加者は切断される。
+     * [RoomHandler.onJoin] runs after the join is settled, so its exceptions do not reach here:
+     * `assign` returns a room that has already stopped.
      *
-     * [RoomHandler.onJoin] の例外は入室が確定した後なのでここには届かず、`assign` は成功して返る。
-     * 返るのは終了済みの部屋で、[Room.submit] は false を返す。
-     *
-     * @throws RoomRejectedFirstMemberException 新しく作った部屋が最初の入室を拒否した場合
-     * @throws AssignmentCancelledException `newRoom` や [RoomHandler.accepts] が
-     *   [CancellationException] を投げた場合
-     * @throws MatchmakerStoppedException 親スコープの cancel などでコマンド処理ループが
-     *   既に終了している場合
-     * @throws IllegalStateException `newRoom` が、既に別の部屋に結び付いた [RoomHandler] を返した場合
+     * @throws RoomRejectedFirstMemberException a new room refused its first member
+     * @throws AssignmentCancelledException `newRoom` or [RoomHandler.accepts] threw
+     *   [CancellationException]
+     * @throws MatchmakerStoppedException the command loop has already stopped
+     * @throws IllegalStateException `newRoom` returned a [RoomHandler] bound to another room
      */
     public suspend fun assign(
         member: Member<D>,
@@ -180,8 +167,8 @@ public class Matchmaker<D, C, E>(
             room.job.cancel()
             command.assigned.completeExceptionally(
                 RoomRejectedFirstMemberException(
-                    "新しく作った部屋が最初の入室を拒否しました。" +
-                        "RoomHandler.accepts() は空の部屋に対して true を返す必要があります",
+                    "A newly created room refused its first member. " +
+                        "RoomHandler.accepts() must return true for an empty room.",
                 ),
             )
         }

@@ -129,7 +129,7 @@ class WebSocketRoomsTest {
     fun `contentConverter が未設定だと busy loop にならず速やかに接続が閉じる`() =
         testApplication {
             application {
-                // わざと contentConverter を設定しない
+                // deliberately no contentConverter
                 install(WebSockets)
                 val matchmaker = Matchmaker<String, String, String>(this) { EchoRoom() }
                 routing {

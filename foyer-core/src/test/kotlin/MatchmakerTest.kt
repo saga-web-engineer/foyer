@@ -155,7 +155,7 @@ class MatchmakerTest {
             val matchmakerJob =
                 backgroundScope.coroutineContext.job.children
                     .single()
-            // 拒否された部屋の Job が居座っていないこと
+            // the refused room's job must not linger
             assertEquals(1, matchmakerJob.children.toList().size)
         }
 
@@ -262,8 +262,8 @@ class MatchmakerTest {
                     }
                 }
             assertEquals(
-                "この RoomHandler は既に別の部屋に結び付いています。" +
-                    "Matchmaker の newRoom は部屋ごとに新しい RoomHandler のインスタンスを返してください",
+                "This RoomHandler is already attached to another room. " +
+                    "Matchmaker's newRoom must return a fresh instance for every room.",
                 failure.message,
             )
 
@@ -302,7 +302,7 @@ class MatchmakerTest {
                         )
                     }
                 }
-            // await が例外のコピーを作るので、元の例外は cause の連鎖の先
+            // await copies the exception, so the original sits further down the cause chain
             val originalCancellation =
                 generateSequence<Throwable>(failure) { it.cause }
                     .first { it is CancellationException }
@@ -390,7 +390,7 @@ class MatchmakerTest {
                     }
                 }
 
-            assertTrue(failure.message!!.contains("割り当てを処理できません"))
+            assertTrue(failure.message!!.contains("cannot assign anyone"))
         }
 
     @Test
@@ -429,7 +429,7 @@ class MatchmakerTest {
                     parentScope = matchmakerScope,
                     timeSource = { testScheduler.currentTime },
                 ) {
-                    // ループが 1 件目を処理中で 2 件目以降が待機、という順序をここで作る
+                    // set up the loop to be busy with the first while the rest queue behind it
                     matchmakerScope.cancel()
                     TestRoomHandler(capacity = 5)
                 }

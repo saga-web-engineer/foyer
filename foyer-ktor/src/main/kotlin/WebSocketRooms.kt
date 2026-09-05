@@ -31,7 +31,7 @@ import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** `Route.intercept` が Ktor 3.5 で非推奨のため、`Pipeline.intercept` を [Hook] 経由で使う。 */
+/** `Route.intercept` is deprecated in Ktor 3.5, so reach `Pipeline.intercept` through a [Hook]. */
 private object IdentifyHook : Hook<suspend PipelineContext<Unit, PipelineCall>.() -> Unit> {
     override fun install(
         pipeline: ApplicationCallPipeline,
@@ -42,11 +42,10 @@ private object IdentifyHook : Hook<suspend PipelineContext<Unit, PipelineCall>.(
 }
 
 /**
- * [path] に WebSocket のエンドポイントを生やし、[matchmaker] が割り当てた部屋につなぐ。
+ * Serves WebSocket connections at [path], joining each one to a room from [matchmaker].
  *
- * 直列化はライブラリの担当外なので、`install(WebSockets) { contentConverter = ... }` が前提。
- *
- * [identify] が `null` を返すと HTTP 400 で拒否し、アップグレードを行わない。
+ * Requires `install(WebSockets) { contentConverter = ... }`; foyer does not serialize.
+ * A `null` from [identify] is rejected with HTTP 400 before the upgrade.
  */
 public inline fun <D, reified C : Any, reified E : Any> Route.webSocketRooms(
     path: String,
@@ -98,8 +97,8 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
                 close(
                     CloseReason(
                         CloseReason.Codes.INTERNAL_ERROR,
-                        "webSocketRooms: install(WebSockets) { contentConverter = ... } が" +
-                            "設定されていません",
+                        "webSocketRooms: install(WebSockets) { contentConverter = ... } " +
+                            "is not configured.",
                     ),
                 )
                 return@webSocket

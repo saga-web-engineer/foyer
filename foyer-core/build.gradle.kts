@@ -10,7 +10,7 @@ mavenPublishing {
 }
 
 dependencies {
-    // Ktor も直列化も足さない
+    // no Ktor, no serialization
     api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))

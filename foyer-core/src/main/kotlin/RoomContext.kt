@@ -3,43 +3,38 @@ package io.github.sagawebengineer.foyer
 import kotlin.time.Duration
 
 /**
- * 部屋がハンドラに渡す操作。
+ * What a room lets its handler do.
  *
- * すべて Actor ループの中から呼ばれる前提で、内部状態にロックを掛けていない。
- * [RoomHandler] のフックの外から呼んではならない。
+ * Nothing here is locked. Never call it from outside a [RoomHandler] hook.
  */
 public interface RoomContext<D, E> {
-    /** 入室順の名簿。呼ぶたびにコピーを返す。 */
+    /** Members in join order. Returns a copy on every call. */
     public val members: List<Member<D>>
 
-    /** 名簿の全員にイベントを送る。 */
+    /** Sends an event to everyone. */
     public fun broadcast(event: E)
 
-    /** [to] が true を返した参加者にだけイベントを送る。 */
+    /** Sends an event to the members [to] returns true for. */
     public fun broadcast(
         event: E,
         to: (Member<D>) -> Boolean,
     )
 
-    /** 指定した参加者にだけイベントを送る。名簿にいなければ何もしない。 */
+    /** Sends an event to one member. Does nothing if they are not in the room. */
     public fun send(
         memberId: MemberId,
         event: E,
     )
 
-    /**
-     * [duration] 後に [RoomHandler.onTimeout] を呼ぶ。
-     *
-     * 部屋あたり 1 本だけ。予約済みのものがあれば置き換える。
-     */
+    /** Calls [RoomHandler.onTimeout] after [duration]. One per room; replaces any pending one. */
     public fun scheduleTimeout(duration: Duration)
 
-    /** 予約済みのタイマーを取り消す。発火して届く途中のものも無効化する。 */
+    /** Cancels the pending timeout, including one already fired but not yet delivered. */
     public fun cancelTimeout()
 
-    /** 部屋を閉じる。以後コマンドは受け付けず、タイマーと送信 Channel も片付けられる。 */
+    /** Closes the room. Timers and outbound channels are cleaned up. */
     public fun closeRoom()
 
-    /** 現在時刻（エポックミリ秒）。タイマーと同じ時間源を返す。 */
+    /** Epoch milliseconds, from the same time source as the timers. */
     public fun now(): Long
 }

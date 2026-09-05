@@ -105,7 +105,7 @@ class RoomCloseTest {
             )
 
             room.submit(MemberId("first"), "閉じて")
-            // UNDISPATCHED なので Actor が閉じるより先に入室要求が積まれる
+            // UNDISPATCHED queues the join before the actor gets to close
             val pending =
                 async(start = CoroutineStart.UNDISPATCHED) {
                     room.join(

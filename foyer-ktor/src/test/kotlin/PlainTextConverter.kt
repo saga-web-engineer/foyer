@@ -7,10 +7,9 @@ import io.ktor.websocket.readText
 import java.nio.charset.Charset
 
 /**
- * テキストフレームをそのまま String として扱う変換器。
+ * Passes text frames through as String.
  *
- * foyer-ktor が kotlinx-serialization に依存していないことを、テスト自身が証明するために使う。
- * 利用側が自前の変換器を差し込めるなら、ライブラリは直列化を持っていない。
+ * Its existence is the proof that foyer-ktor does not depend on kotlinx-serialization.
  */
 class PlainTextConverter : WebsocketContentConverter {
     override suspend fun serialize(

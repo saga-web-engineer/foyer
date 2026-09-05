@@ -13,7 +13,7 @@ dependencies {
     api(project(":foyer-core"))
     implementation(ktorLibs.server.core)
     implementation(ktorLibs.server.websockets)
-    // WebsocketConverterNotFoundException 用。kotlinx-serialization ではない
+    // for WebsocketConverterNotFoundException; not kotlinx-serialization
     implementation(ktorLibs.serialization)
 
     testImplementation(kotlin("test"))
