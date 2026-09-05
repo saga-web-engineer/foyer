@@ -1,9 +1,12 @@
 package io.github.sagawebengineer.foyer
 
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.runTest
@@ -161,5 +164,27 @@ class RoomCloseTest {
             assertFalse(healthyRoom.job.isCompleted)
             assertTrue(healthyRoom.submit(MemberId("first"), "まだ生きてる"))
             assertEquals(listOf("ハンドラの不具合"), thrown.map { it.message })
+        }
+
+    @Test
+    fun `起動前に親スコープが cancel された部屋は入室を待たせずに断る`() =
+        runTest {
+            val cancelledScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            cancelledScope.cancel()
+
+            val room =
+                Room<String, String, String>(
+                    cancelledScope,
+                    TestRoomHandler(capacity = 2),
+                    { testScheduler.currentTime },
+                )
+
+            assertFalse(
+                room.join(
+                    Member(MemberId("first"), "いちばん"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                ),
+            )
+            assertTrue(room.isClosed)
         }
 }

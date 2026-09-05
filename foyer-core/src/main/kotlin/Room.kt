@@ -59,7 +59,9 @@ public class Room<D, C, E>(
     private var closed = false
 
     init {
-        scope.launch { runActor() }
+        val actor = scope.launch { runActor() }
+        // a finally block is skipped when the job is cancelled before it starts
+        actor.invokeOnCompletion { settle() }
     }
 
     internal val job: Job
@@ -90,28 +92,28 @@ public class Room<D, C, E>(
         commands.trySend(RoomCommand.Leave(memberId)).isSuccess
 
     private suspend fun runActor() {
-        try {
-            for (command in commands) {
-                try {
-                    handle(command)
-                } catch (failure: Throwable) {
-                    if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
-                    throw failure
-                }
-                if (closed) break
+        for (command in commands) {
+            try {
+                handle(command)
+            } catch (failure: Throwable) {
+                if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
+                throw failure
             }
-        } finally {
-            closed = true
-            commands.close()
-            while (true) {
-                val pending = commands.tryReceive().getOrNull() ?: break
-                if (pending is RoomCommand.Join) pending.accepted.complete(false)
-            }
-            outbounds.values.forEach { it.close() }
-            outbounds.clear()
-            roster.clear()
-            scope.cancel()
+            if (closed) break
         }
+    }
+
+    private fun settle() {
+        closed = true
+        commands.close()
+        while (true) {
+            val pending = commands.tryReceive().getOrNull() ?: break
+            if (pending is RoomCommand.Join) pending.accepted.complete(false)
+        }
+        outbounds.values.forEach { it.close() }
+        outbounds.clear()
+        roster.clear()
+        scope.cancel()
     }
 
     private fun handle(command: RoomCommand<D, C, E>) {
