@@ -5,12 +5,13 @@ plugins {
 mavenPublishing {
     pom {
         name = "foyer-core"
-        description = "部屋 = 1 コルーチンの Actor として WebSocket ルームを管理する、依存の少ない Kotlin ライブラリ"
+        description =
+            "Room management for Kotlin servers. One room is one coroutine, so you write no locks."
     }
 }
 
 dependencies {
-    // Ktor も直列化も足さない
+    // no Ktor, no serialization
     api(libs.kotlinx.coroutines.core)
 
     testImplementation(kotlin("test"))

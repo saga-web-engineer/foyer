@@ -67,8 +67,8 @@ fun Application.configureChat() {
     val matchmaker = Matchmaker<String, Say, ChatEvent>(this) { ChatRoom() }
 
     routing {
-        webSocketRooms("/chat", matchmaker) {
-            identify { call -> call.request.queryParameters["nickname"]?.takeIf { it.isNotBlank() } }
+        webSocketRooms("/chat", matchmaker) { call ->
+            call.request.queryParameters["nickname"]?.takeIf { it.isNotBlank() }
         }
     }
 }
@@ -101,7 +101,7 @@ foyer は直列化を持たないので `contentConverter` は必ず設定する
 
 ### 識別はアップグレードの前
 
-`identify` が `null` を返すと **HTTP 400** で拒否し、WebSocket へのアップグレードを行わない。
+最後の引数が `null` を返すと **HTTP 400** で拒否し、WebSocket へのアップグレードを行わない。
 `ApplicationCall` をそのまま渡すので、クエリでもヘッダでも Cookie でも `Authentication` の結果でもよい。
 
 「接続したがまだ参加していない」という中間状態が無いので、`join` メッセージも
@@ -120,8 +120,15 @@ foyer は直列化を持たないので `contentConverter` は必ず設定する
   待たされる。時間のかかる処理は別のコルーチンへ出し、結果は `Room.submit` で返す
 - **`RoomContext` の操作をフックの外から呼ばない。** ロックを掛けていないので直列性が壊れる
 
-部屋の外から触ってよいのは `Room.submit` と `Room.leave` の 2 つだけ。どちらも `Channel` に積む
-非 suspend 関数で、部屋が閉じていれば `false` を返す。
+部屋の外から触ってよいのは `Room.join`・`Room.submit`・`Room.leave`・`Room.isClosed` の 4 つだけ。
+`submit` と `leave` は `Channel` に積む非 suspend 関数で、部屋が閉じていれば `false` を返す。
+
+部屋が 1 つで足りるなら `Matchmaker` を通さず `Room` を直接作ってよい。
+
+```kotlin
+val room = Room<String, Say, ChatEvent>(parentScope = scope, handler = ChatRoom())
+room.join(Member(MemberId("m1"), "たろう"), outbound)
+```
 
 ### 名簿はライブラリが所有する
 
@@ -148,11 +155,12 @@ broadcast の宛先も切断検知も空き判定も名簿を要求するので�
 `Unbounded` は `outboundBufferSize` を無視する。
 
 ```kotlin
-webSocketRooms("/game", matchmaker) {
-    identify { call -> call.request.queryParameters["nickname"] }
-    overflow = OverflowPolicy.DropOldest
-    outboundBufferSize = 16
-}
+webSocketRooms(
+    "/game",
+    matchmaker,
+    overflow = OverflowPolicy.DropOldest,
+    outboundBufferSize = 16,
+) { call -> call.request.queryParameters["nickname"] }
 ```
 
 どの方針でも、送信に失敗した参加者は名簿から外して `onLeave` を呼ぶ。

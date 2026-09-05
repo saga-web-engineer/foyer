@@ -6,7 +6,7 @@ plugins {
     id("com.vanniktech.maven.publish")
 }
 
-// 作り替えると includeBuild の依存置換が効かなくなる
+// renaming this breaks includeBuild's dependency substitution
 mavenPublishing {
     coordinates(
         project.property("GROUP") as String,

@@ -1,8 +1,12 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.runTest
@@ -14,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class RoomCloseTest {
     @Test
-    fun `closeRoom の後は submit も leave も失敗する`() =
+    fun `submit and leave both fail after closeRoom`() =
         runTest {
             val handler =
                 TestRoomHandler(capacity = 2, onMessageAction = { _, _ -> close() })
@@ -25,23 +29,21 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
-            room.submit(MemberId("first"), "閉じて")
+            room.submit(MemberId("first"), "close")
             testScheduler.runCurrent()
 
-            assertFalse(room.submit(MemberId("first"), "まだ生きてる？"))
+            assertTrue(room.isClosed)
+            assertFalse(room.submit(MemberId("first"), "still alive?"))
             assertFalse(room.leave(MemberId("first")))
         }
 
     @Test
-    fun `closeRoom すると参加者の送信 Channel が閉じられる`() =
+    fun `closeRoom closes the outbound channels`() =
         runTest {
             val outbound: Channel<String> = OverflowPolicy.Unbounded.createChannel()
             val handler =
@@ -53,18 +55,16 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(Member(MemberId("first"), "いちばん"), outbound, accepted)
-            accepted.await()
+            room.join(Member(MemberId("first"), "first"), outbound)
 
-            room.submit(MemberId("first"), "閉じて")
+            room.submit(MemberId("first"), "close")
             testScheduler.runCurrent()
 
-            assertFalse(outbound.trySend("閉じた後").isSuccess)
+            assertFalse(outbound.trySend("after close").isSuccess)
         }
 
     @Test
-    fun `closeRoom すると予約中のタイマーごと job が完了する`() =
+    fun `closeRoom completes the job, pending timer and all`() =
         runTest {
             val handler =
                 TestRoomHandler(
@@ -79,22 +79,19 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
-            room.submit(MemberId("first"), "閉じて")
+            room.submit(MemberId("first"), "close")
             testScheduler.runCurrent()
 
             assertTrue(room.job.isCompleted)
         }
 
     @Test
-    fun `終了時に残っていた入室要求は拒否される`() =
+    fun `a join left in the queue at shutdown is refused`() =
         runTest {
             val handler =
                 TestRoomHandler(capacity = 5, onMessageAction = { _, _ -> close() })
@@ -105,29 +102,28 @@ class RoomCloseTest {
                     { testScheduler.currentTime },
                 )
 
-            val firstAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                firstAccepted,
             )
-            firstAccepted.await()
 
-            room.submit(MemberId("first"), "閉じて")
-            val pendingAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("late"), "おそい"),
-                OverflowPolicy.Unbounded.createChannel(),
-                pendingAccepted,
-            )
+            room.submit(MemberId("first"), "close")
+            // UNDISPATCHED queues the join before the actor gets to close
+            val pending =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    room.join(
+                        Member(MemberId("late"), "late"),
+                        OverflowPolicy.Unbounded.createChannel(),
+                    )
+                }
 
             testScheduler.runCurrent()
 
-            assertFalse(pendingAccepted.await())
+            assertFalse(pending.await())
         }
 
     @Test
-    fun `ハンドラが例外を投げても他の部屋は動き続ける`() =
+    fun `a throwing handler does not take other rooms down with it`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisor =
@@ -138,7 +134,7 @@ class RoomCloseTest {
             val failingHandler =
                 TestRoomHandler(
                     capacity = 2,
-                    onMessageAction = { _, _ -> error("ハンドラの不具合") },
+                    onMessageAction = { _, _ -> error("the handler is broken") },
                 )
             val failingRoom =
                 Room<String, String, String>(
@@ -155,21 +151,40 @@ class RoomCloseTest {
                 )
 
             for (room in listOf(failingRoom, healthyRoom)) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
-                    Member(MemberId("first"), "いちばん"),
+                room.join(
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
                 )
-                accepted.await()
             }
 
-            failingRoom.submit(MemberId("first"), "壊して")
+            failingRoom.submit(MemberId("first"), "break")
             testScheduler.runCurrent()
 
             assertTrue(failingRoom.job.isCompleted)
             assertFalse(healthyRoom.job.isCompleted)
-            assertTrue(healthyRoom.submit(MemberId("first"), "まだ生きてる"))
-            assertEquals(listOf("ハンドラの不具合"), thrown.map { it.message })
+            assertTrue(healthyRoom.submit(MemberId("first"), "still alive"))
+            assertEquals(listOf("the handler is broken"), thrown.map { it.message })
+        }
+
+    @Test
+    fun `a room cancelled before startup refuses a join instead of hanging`() =
+        runTest {
+            val cancelledScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            cancelledScope.cancel()
+
+            val room =
+                Room<String, String, String>(
+                    cancelledScope,
+                    TestRoomHandler(capacity = 2),
+                    { testScheduler.currentTime },
+                )
+
+            assertFalse(
+                room.join(
+                    Member(MemberId("first"), "first"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                ),
+            )
+            assertTrue(room.isClosed)
         }
 }

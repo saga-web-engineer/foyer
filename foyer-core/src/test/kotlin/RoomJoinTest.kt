@@ -1,6 +1,7 @@
 package io.github.sagawebengineer.foyer
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,7 +10,7 @@ import kotlin.test.assertTrue
 
 class RoomJoinTest {
     @Test
-    fun `accepts が true なら入室が受理され onJoin が呼ばれる`() =
+    fun `a true from accepts admits the member and calls onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -19,19 +20,18 @@ class RoomJoinTest {
                     timeSource = { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
-                OverflowPolicy.Unbounded.createChannel(),
-                accepted,
-            )
+            val accepted =
+                room.join(
+                    Member(MemberId("first"), "first"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                )
 
-            assertTrue(accepted.await())
+            assertTrue(accepted)
             assertEquals(listOf("onJoin:first"), handler.calls)
         }
 
     @Test
-    fun `accepts が false なら入室が拒否され onJoin は呼ばれない`() =
+    fun `a false from accepts refuses the member and skips onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 1)
             val room =
@@ -40,28 +40,23 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
-            val firstAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                firstAccepted,
-            )
-            firstAccepted.await()
-
-            val secondAccepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("second"), "にばん"),
-                OverflowPolicy.Unbounded.createChannel(),
-                secondAccepted,
             )
 
-            assertFalse(secondAccepted.await())
+            val accepted =
+                room.join(
+                    Member(MemberId("second"), "second"),
+                    OverflowPolicy.Unbounded.createChannel(),
+                )
+
+            assertFalse(accepted)
             assertEquals(listOf("onJoin:first"), handler.calls)
         }
 
     @Test
-    fun `名簿は入室順を保つ`() =
+    fun `the roster keeps join order`() =
         runTest {
             val handler = TestRoomHandler(capacity = 3)
             val room =
@@ -72,13 +67,7 @@ class RoomJoinTest {
                 )
 
             for (id in listOf("first", "second", "third")) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
-                    Member(MemberId(id), id),
-                    OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
-                )
-                accepted.await()
+                room.join(Member(MemberId(id), id), OverflowPolicy.Unbounded.createChannel())
             }
 
             assertEquals(
@@ -92,7 +81,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `onJoin の時点で名簿に本人が入っている`() =
+    fun `the roster already contains the member inside onJoin`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -102,19 +91,16 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             assertEquals(listOf(listOf("first")), handler.rosterSnapshots)
         }
 
     @Test
-    fun `onLeave の時点で名簿から本人が抜けている`() =
+    fun `the roster no longer contains the member inside onLeave`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -123,15 +109,8 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
             for (id in listOf("first", "second")) {
-                val accepted = CompletableDeferred<Boolean>()
-                room.offerJoin(
-                    Member(MemberId(id), id),
-                    OverflowPolicy.Unbounded.createChannel(),
-                    accepted,
-                )
-                accepted.await()
+                room.join(Member(MemberId(id), id), OverflowPolicy.Unbounded.createChannel())
             }
             handler.rosterSnapshots.clear()
 
@@ -143,7 +122,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `同じ参加者の退室を二度送っても onLeave は一度しか呼ばれない`() =
+    fun `leaving twice calls onLeave once`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -152,14 +131,10 @@ class RoomJoinTest {
                     handler,
                     { testScheduler.currentTime },
                 )
-
-            val accepted = CompletableDeferred<Boolean>()
-            room.offerJoin(
-                Member(MemberId("first"), "いちばん"),
+            room.join(
+                Member(MemberId("first"), "first"),
                 OverflowPolicy.Unbounded.createChannel(),
-                accepted,
             )
-            accepted.await()
 
             room.leave(MemberId("first"))
             room.leave(MemberId("first"))
@@ -169,7 +144,7 @@ class RoomJoinTest {
         }
 
     @Test
-    fun `名簿にいない参加者からのメッセージは onMessage を呼ばない`() =
+    fun `a message from someone not on the roster does not call onMessage`() =
         runTest {
             val handler = TestRoomHandler(capacity = 2)
             val room =
@@ -179,14 +154,14 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
-            room.submit(MemberId("unknown"), "こんにちは")
+            room.submit(MemberId("unknown"), "hello")
             testScheduler.runCurrent()
 
             assertEquals(emptyList(), handler.calls)
         }
 
     @Test
-    fun `定員を超える同時入室があっても定員は守られる`() =
+    fun `concurrent joins beyond capacity still respect the limit`() =
         runTest {
             val handler = TestRoomHandler(capacity = 5)
             val room =
@@ -196,15 +171,15 @@ class RoomJoinTest {
                     { testScheduler.currentTime },
                 )
 
+            // UNDISPATCHED queues all 100 before the actor runs
             val results =
                 (1..100).map { index ->
-                    val accepted = CompletableDeferred<Boolean>()
-                    room.offerJoin(
-                        Member(MemberId("member-$index"), "$index"),
-                        OverflowPolicy.Unbounded.createChannel(),
-                        accepted,
-                    )
-                    accepted
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        room.join(
+                            Member(MemberId("member-$index"), "$index"),
+                            OverflowPolicy.Unbounded.createChannel(),
+                        )
+                    }
                 }
 
             assertEquals(5, results.count { it.await() })

@@ -2,7 +2,7 @@ package io.github.sagawebengineer.foyer
 
 import kotlin.time.Duration
 
-/** テスト用の記録係。フックが呼ばれた順に文字列を積むだけで、状態機械は持たない。 */
+/** Records the hooks it receives, in order. No state machine of its own. */
 class TestRoomHandler(
     private val capacity: Int = 2,
     private val acceptsAction: TestRoomHandler.() -> Unit = {},
@@ -13,7 +13,7 @@ class TestRoomHandler(
 ) : RoomHandler<String, String, String>() {
     val calls: MutableList<String> = mutableListOf()
 
-    /** フックの中から見えた名簿を記録する。名簿更新とフック呼び出しの順序を検証するために使う。 */
+    /** The roster as seen from inside each hook. */
     val rosterSnapshots: MutableList<List<String>> = mutableListOf()
 
     fun broadcastToAll(event: String): Unit = broadcast(event)

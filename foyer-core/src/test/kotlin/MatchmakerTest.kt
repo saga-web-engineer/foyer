@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class MatchmakerTest {
     @Test
-    fun `空きがある部屋には同じ部屋が割り当てられる`() =
+    fun `a room with space takes the next member too`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -34,12 +34,12 @@ class MatchmakerTest {
 
             val firstRoom =
                 matchmaker.assign(
-                    Member(MemberId("first"), "いちばん"),
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
             val secondRoom =
                 matchmaker.assign(
-                    Member(MemberId("second"), "にばん"),
+                    Member(MemberId("second"), "second"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
 
@@ -47,7 +47,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `満室なら新しい部屋が立つ`() =
+    fun `a full room makes the next member start a new one`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -68,7 +68,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `閉じた部屋には割り当てられない`() =
+    fun `a closed room takes nobody`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -80,15 +80,15 @@ class MatchmakerTest {
 
             val firstRoom =
                 matchmaker.assign(
-                    Member(MemberId("first"), "いちばん"),
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
-            firstRoom.submit(MemberId("first"), "閉じて")
+            firstRoom.submit(MemberId("first"), "close")
             testScheduler.runCurrent()
 
             val secondRoom =
                 matchmaker.assign(
-                    Member(MemberId("second"), "にばん"),
+                    Member(MemberId("second"), "second"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
 
@@ -96,7 +96,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `100 人を順に割り当てると定員 5 の部屋が 20 個に分かれる`() =
+    fun `assigning 100 members fills 20 rooms of 5`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -116,7 +116,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `新しい部屋が最初の入室を拒否したら例外になる`() =
+    fun `a new room refusing its first member raises`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -127,7 +127,7 @@ class MatchmakerTest {
             val failure =
                 assertFailsWith<RoomRejectedFirstMemberException> {
                     matchmaker.assign(
-                        Member(MemberId("first"), "いちばん"),
+                        Member(MemberId("first"), "first"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
@@ -136,7 +136,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `最初の入室を拒否された部屋の Job は残らない`() =
+    fun `the job of a room that refused its first member does not linger`() =
         runTest {
             val matchmaker =
                 Matchmaker<String, String, String>(
@@ -146,7 +146,7 @@ class MatchmakerTest {
 
             assertFailsWith<RoomRejectedFirstMemberException> {
                 matchmaker.assign(
-                    Member(MemberId("first"), "いちばん"),
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
             }
@@ -155,12 +155,12 @@ class MatchmakerTest {
             val matchmakerJob =
                 backgroundScope.coroutineContext.job.children
                     .single()
-            // 拒否された部屋の Job が居座っていないこと
+            // the refused room's job must not linger
             assertEquals(1, matchmakerJob.children.toList().size)
         }
 
     @Test
-    fun `accepts が例外を投げても割り当ての呼び出し元は待たされない`() =
+    fun `a throwing accepts does not leave the caller waiting`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -172,7 +172,7 @@ class MatchmakerTest {
                 ) {
                     TestRoomHandler(
                         capacity = 5,
-                        acceptsAction = { throw IllegalArgumentException("accepts の不具合") },
+                        acceptsAction = { throw IllegalArgumentException("accepts is broken") },
                     )
                 }
 
@@ -180,18 +180,18 @@ class MatchmakerTest {
                 assertFailsWith<IllegalArgumentException> {
                     withTimeout(5.seconds) {
                         matchmaker.assign(
-                            Member(MemberId("first"), "いちばん"),
+                            Member(MemberId("first"), "first"),
                             OverflowPolicy.Unbounded.createChannel(),
                         )
                     }
                 }
 
-            assertEquals("accepts の不具合", failure.message)
-            assertEquals(listOf("accepts の不具合"), thrown.map { it.message })
+            assertEquals("accepts is broken", failure.message)
+            assertEquals(listOf("accepts is broken"), thrown.map { it.message })
         }
 
     @Test
-    fun `newRoom が例外を投げても後続の割り当ては処理される`() =
+    fun `a throwing newRoom does not stop later assignments`() =
         runTest {
             var creationCount = 0
             val matchmaker =
@@ -200,7 +200,7 @@ class MatchmakerTest {
                     timeSource = { testScheduler.currentTime },
                 ) {
                     creationCount += 1
-                    if (creationCount == 1) throw IllegalArgumentException("newRoom の不具合")
+                    if (creationCount == 1) throw IllegalArgumentException("newRoom is broken")
                     TestRoomHandler(capacity = 5)
                 }
 
@@ -208,34 +208,34 @@ class MatchmakerTest {
                 assertFailsWith<IllegalArgumentException> {
                     withTimeout(5.seconds) {
                         matchmaker.assign(
-                            Member(MemberId("first"), "いちばん"),
+                            Member(MemberId("first"), "first"),
                             OverflowPolicy.Unbounded.createChannel(),
                         )
                     }
                 }
-            assertEquals("newRoom の不具合", failure.message)
+            assertEquals("newRoom is broken", failure.message)
 
             val secondRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("second"), "にばん"),
+                        Member(MemberId("second"), "second"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
             val thirdRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("third"), "さんばん"),
+                        Member(MemberId("third"), "third"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
 
             assertSame(secondRoom, thirdRoom)
-            assertTrue(secondRoom.submit(MemberId("second"), "生きてる"))
+            assertTrue(secondRoom.submit(MemberId("second"), "still alive"))
         }
 
     @Test
-    fun `newRoom が同じ RoomHandler を返すと 2 つ目の部屋は作れない`() =
+    fun `reusing a RoomHandler fails when the second room is created`() =
         runTest {
             val firstOutbound = OverflowPolicy.Unbounded.createChannel<String>()
             val secondOutbound = OverflowPolicy.Unbounded.createChannel<String>()
@@ -252,29 +252,29 @@ class MatchmakerTest {
 
             val firstRoom =
                 withTimeout(5.seconds) {
-                    matchmaker.assign(Member(MemberId("first"), "いちばん"), firstOutbound)
+                    matchmaker.assign(Member(MemberId("first"), "first"), firstOutbound)
                 }
 
             val failure =
                 assertFailsWith<IllegalStateException> {
                     withTimeout(5.seconds) {
-                        matchmaker.assign(Member(MemberId("second"), "にばん"), secondOutbound)
+                        matchmaker.assign(Member(MemberId("second"), "second"), secondOutbound)
                     }
                 }
             assertEquals(
-                "この RoomHandler は既に別の部屋に結び付いています。" +
-                    "Matchmaker の newRoom は部屋ごとに新しい RoomHandler のインスタンスを返してください",
+                "This RoomHandler is already attached to another room. " +
+                    "Matchmaker's newRoom must return a fresh instance for every room.",
                 failure.message,
             )
 
-            assertTrue(firstRoom.submit(MemberId("first"), "こんにちは"))
+            assertTrue(firstRoom.submit(MemberId("first"), "hello"))
             testScheduler.runCurrent()
-            assertEquals("こんにちは", firstOutbound.receive())
+            assertEquals("hello", firstOutbound.receive())
             assertTrue(secondOutbound.tryReceive().isFailure)
         }
 
     @Test
-    fun `フックが CancellationException を投げても後続の割り当ては処理される`() =
+    fun `a hook throwing CancellationException does not stop later assignments`() =
         runTest {
             var creationCount = 0
             val matchmaker =
@@ -286,7 +286,7 @@ class MatchmakerTest {
                     if (creationCount == 1) {
                         TestRoomHandler(
                             capacity = 5,
-                            acceptsAction = { throw CancellationException("フックのタイムアウト") },
+                            acceptsAction = { throw CancellationException("the hook timed out") },
                         )
                     } else {
                         TestRoomHandler(capacity = 5)
@@ -297,38 +297,38 @@ class MatchmakerTest {
                 assertFailsWith<AssignmentCancelledException> {
                     withTimeout(5.seconds) {
                         matchmaker.assign(
-                            Member(MemberId("first"), "いちばん"),
+                            Member(MemberId("first"), "first"),
                             OverflowPolicy.Unbounded.createChannel(),
                         )
                     }
                 }
-            // await が例外のコピーを作るので、元の例外は cause の連鎖の先
+            // await copies the exception, so the original sits further down the cause chain
             val originalCancellation =
                 generateSequence<Throwable>(failure) { it.cause }
                     .first { it is CancellationException }
-            assertEquals("フックのタイムアウト", originalCancellation.message)
+            assertEquals("the hook timed out", originalCancellation.message)
 
             val secondRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("second"), "にばん"),
+                        Member(MemberId("second"), "second"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
             val thirdRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("third"), "さんばん"),
+                        Member(MemberId("third"), "third"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
 
             assertSame(secondRoom, thirdRoom)
-            assertTrue(secondRoom.submit(MemberId("second"), "生きてる"))
+            assertTrue(secondRoom.submit(MemberId("second"), "still alive"))
         }
 
     @Test
-    fun `CancellationException で失敗した呼び出し元は例外を受け取る`() =
+    fun `a caller failed by a CancellationException gets an exception back`() =
         runTest {
             val observedFailures = mutableListOf<Throwable>()
             val callerScope =
@@ -342,14 +342,14 @@ class MatchmakerTest {
                 ) {
                     TestRoomHandler(
                         capacity = 5,
-                        acceptsAction = { throw CancellationException("フックのタイムアウト") },
+                        acceptsAction = { throw CancellationException("the hook timed out") },
                     )
                 }
 
             val caller =
                 callerScope.launch {
                     matchmaker.assign(
-                        Member(MemberId("first"), "いちばん"),
+                        Member(MemberId("first"), "first"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
@@ -361,7 +361,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `親スコープを cancel した後の割り当ては待たされずに失敗する`() =
+    fun `assigning after the parent scope is cancelled fails instead of hanging`() =
         runTest {
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
@@ -372,7 +372,7 @@ class MatchmakerTest {
 
             withTimeout(5.seconds) {
                 matchmaker.assign(
-                    Member(MemberId("first"), "いちばん"),
+                    Member(MemberId("first"), "first"),
                     OverflowPolicy.Unbounded.createChannel(),
                 )
             }
@@ -384,17 +384,17 @@ class MatchmakerTest {
                 assertFailsWith<MatchmakerStoppedException> {
                     withTimeout(5.seconds) {
                         matchmaker.assign(
-                            Member(MemberId("second"), "にばん"),
+                            Member(MemberId("second"), "second"),
                             OverflowPolicy.Unbounded.createChannel(),
                         )
                     }
                 }
 
-            assertTrue(failure.message!!.contains("割り当てを処理できません"))
+            assertTrue(failure.message!!.contains("cannot assign anyone"))
         }
 
     @Test
-    fun `処理される前に親スコープが cancel されても呼び出し元は失敗を受け取る`() =
+    fun `a caller gets a failure when the parent scope is cancelled before its turn`() =
         runTest {
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
@@ -408,7 +408,7 @@ class MatchmakerTest {
             backgroundScope.launch {
                 try {
                     matchmaker.assign(
-                        Member(MemberId("first"), "いちばん"),
+                        Member(MemberId("first"), "first"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 } catch (failure: Throwable) {
@@ -421,7 +421,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `処理中に親スコープが cancel されても待機中の割り当ては失敗を受け取る`() =
+    fun `queued callers get a failure when the parent scope is cancelled mid-assignment`() =
         runTest {
             val matchmakerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
             val matchmaker =
@@ -429,7 +429,7 @@ class MatchmakerTest {
                     parentScope = matchmakerScope,
                     timeSource = { testScheduler.currentTime },
                 ) {
-                    // ループが 1 件目を処理中で 2 件目以降が待機、という順序をここで作る
+                    // set up the loop to be busy with the first while the rest queue behind it
                     matchmakerScope.cancel()
                     TestRoomHandler(capacity = 5)
                 }
@@ -469,7 +469,7 @@ class MatchmakerTest {
         }
 
     @Test
-    fun `onJoin が例外を投げても割り当ては成功し終了済みの部屋が返る`() =
+    fun `a throwing onJoin still returns a room, one that has already stopped`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -482,23 +482,23 @@ class MatchmakerTest {
                 ) {
                     TestRoomHandler(
                         capacity = 5,
-                        onJoinAction = { throw IllegalArgumentException("onJoin の不具合") },
+                        onJoinAction = { throw IllegalArgumentException("onJoin is broken") },
                     )
                 }
 
             val room =
                 withTimeout(5.seconds) {
-                    matchmaker.assign(Member(MemberId("first"), "いちばん"), outbound)
+                    matchmaker.assign(Member(MemberId("first"), "first"), outbound)
                 }
             testScheduler.runCurrent()
 
-            assertFalse(room.submit(MemberId("first"), "生きてる？"))
-            assertFalse(outbound.trySend("届く？").isSuccess)
-            assertEquals(listOf("onJoin の不具合"), thrown.map { it.message })
+            assertFalse(room.submit(MemberId("first"), "still alive?"))
+            assertFalse(outbound.trySend("delivered?").isSuccess)
+            assertEquals(listOf("onJoin is broken"), thrown.map { it.message })
         }
 
     @Test
-    fun `既存の部屋の accepts が例外を投げると同室の参加者も巻き添えで切断される`() =
+    fun `a throwing accepts on an existing room disconnects the members already in it`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -513,7 +513,9 @@ class MatchmakerTest {
                         capacity = 5,
                         acceptsAction = {
                             acceptsCount += 1
-                            if (acceptsCount == 2) throw IllegalArgumentException("accepts の不具合")
+                            if (acceptsCount == 2) {
+                                throw IllegalArgumentException("accepts is broken")
+                            }
                         },
                     )
                 }
@@ -521,36 +523,36 @@ class MatchmakerTest {
 
             val firstRoom =
                 withTimeout(5.seconds) {
-                    matchmaker.assign(Member(MemberId("first"), "いちばん"), firstOutbound)
+                    matchmaker.assign(Member(MemberId("first"), "first"), firstOutbound)
                 }
             val failure =
                 assertFailsWith<IllegalArgumentException> {
                     withTimeout(5.seconds) {
                         matchmaker.assign(
-                            Member(MemberId("second"), "にばん"),
+                            Member(MemberId("second"), "second"),
                             OverflowPolicy.Unbounded.createChannel(),
                         )
                     }
                 }
-            assertEquals("accepts の不具合", failure.message)
+            assertEquals("accepts is broken", failure.message)
 
-            assertFalse(firstRoom.submit(MemberId("first"), "生きてる？"))
-            assertFalse(firstOutbound.trySend("届く？").isSuccess)
+            assertFalse(firstRoom.submit(MemberId("first"), "still alive?"))
+            assertFalse(firstOutbound.trySend("delivered?").isSuccess)
 
             val thirdRoom =
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("third"), "さんばん"),
+                        Member(MemberId("third"), "third"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
             assertNotSame(firstRoom, thirdRoom)
-            assertTrue(thirdRoom.submit(MemberId("third"), "生きてる"))
-            assertEquals(listOf("accepts の不具合"), thrown.map { it.message })
+            assertTrue(thirdRoom.submit(MemberId("third"), "still alive"))
+            assertEquals(listOf("accepts is broken"), thrown.map { it.message })
         }
 
     @Test
-    fun `Error が投げられるとループが終わり以後の割り当ては失敗する`() =
+    fun `an Error ends the loop and every later assignment fails`() =
         runTest {
             val thrown = mutableListOf<Throwable>()
             val supervisedScope =
@@ -562,14 +564,14 @@ class MatchmakerTest {
                     timeSource = { testScheduler.currentTime },
                 ) {
                     creationCount += 1
-                    if (creationCount == 1) throw StackOverflowError("newRoom の致命的な失敗")
+                    if (creationCount == 1) throw StackOverflowError("newRoom failed fatally")
                     TestRoomHandler(capacity = 5)
                 }
 
             assertFailsWith<StackOverflowError> {
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("first"), "いちばん"),
+                        Member(MemberId("first"), "first"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
@@ -578,11 +580,11 @@ class MatchmakerTest {
             assertFailsWith<MatchmakerStoppedException> {
                 withTimeout(5.seconds) {
                     matchmaker.assign(
-                        Member(MemberId("second"), "にばん"),
+                        Member(MemberId("second"), "second"),
                         OverflowPolicy.Unbounded.createChannel(),
                     )
                 }
             }
-            assertEquals(listOf("newRoom の致命的な失敗"), thrown.map { it.message })
+            assertEquals(listOf("newRoom failed fatally"), thrown.map { it.message })
         }
 }

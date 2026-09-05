@@ -9,43 +9,43 @@ import kotlin.test.assertTrue
 
 class OverflowPolicyTest {
     @Test
-    fun `Disconnect はバッファが埋まると送信に失敗する`() {
+    fun `Disconnect fails the send once the buffer is full`() {
         val outbound = OverflowPolicy.Disconnect.createChannel<String>(bufferSize = 2)
 
-        assertTrue(outbound.trySend("1 通目").isSuccess)
-        assertTrue(outbound.trySend("2 通目").isSuccess)
-        assertFalse(outbound.trySend("3 通目").isSuccess)
+        assertTrue(outbound.trySend("message 1").isSuccess)
+        assertTrue(outbound.trySend("message 2").isSuccess)
+        assertFalse(outbound.trySend("message 3").isSuccess)
     }
 
     @Test
-    fun `DropOldest はバッファが埋まっても成功し古いものが捨てられる`() =
+    fun `DropOldest keeps succeeding and discards the oldest event`() =
         runTest {
             val outbound = OverflowPolicy.DropOldest.createChannel<String>(bufferSize = 2)
 
-            assertTrue(outbound.trySend("1 通目").isSuccess)
-            assertTrue(outbound.trySend("2 通目").isSuccess)
-            assertTrue(outbound.trySend("3 通目").isSuccess)
+            assertTrue(outbound.trySend("message 1").isSuccess)
+            assertTrue(outbound.trySend("message 2").isSuccess)
+            assertTrue(outbound.trySend("message 3").isSuccess)
 
-            assertEquals("2 通目", outbound.receive())
-            assertEquals("3 通目", outbound.receive())
+            assertEquals("message 2", outbound.receive())
+            assertEquals("message 3", outbound.receive())
         }
 
     @Test
-    fun `Unbounded は bufferSize を超えても送信に失敗しない`() {
+    fun `Unbounded never fails a send, whatever bufferSize says`() {
         val outbound = OverflowPolicy.Unbounded.createChannel<String>(bufferSize = 2)
 
         repeat(100) { index ->
-            assertTrue(outbound.trySend("$index 通目").isSuccess)
+            assertTrue(outbound.trySend("message $index").isSuccess)
         }
     }
 
     @Test
-    fun `閉じた Channel への送信はどの方針でも失敗する`() {
+    fun `sending to a closed channel fails under every policy`() {
         for (policy in OverflowPolicy.entries) {
             val outbound: Channel<String> = policy.createChannel(bufferSize = 8)
             outbound.close()
 
-            assertFalse(outbound.trySend("閉じた後").isSuccess, "$policy で失敗しなかった")
+            assertFalse(outbound.trySend("after close").isSuccess, "$policy did not fail")
         }
     }
 }

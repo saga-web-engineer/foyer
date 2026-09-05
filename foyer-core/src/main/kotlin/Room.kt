@@ -32,18 +32,18 @@ internal sealed interface RoomCommand<D, C, E> {
 }
 
 /**
- * 1 つの部屋 = 1 つのコルーチン。
+ * One room, one coroutine.
  *
- * 名簿・送信先・タイマーをこのクラスが単独で所有し、外部からは [Channel] 経由でしか触れない。
- * コマンドを直列に処理するのでロックは要らない。
+ * Owns the roster, the outbound channels and the timer. Commands are handled serially,
+ * so nothing here is locked.
  */
-public class Room<D, C, E> internal constructor(
+public class Room<D, C, E>(
     parentScope: CoroutineScope,
     private val handler: RoomHandler<D, C, E>,
-    private val timeSource: () -> Long,
+    private val timeSource: () -> Long = System::currentTimeMillis,
 ) {
     init {
-        // 資源を作る前に押さえる
+        // claim the handler before anything else is allocated
         handler.attach(Context())
     }
 
@@ -54,53 +54,66 @@ public class Room<D, C, E> internal constructor(
     private val outbounds = mutableMapOf<MemberId, SendChannel<E>>()
     private var timer: Job? = null
     private var phaseId = 0L
+
+    @Volatile
     private var closed = false
 
     init {
-        scope.launch { runActor() }
+        val actor = scope.launch { runActor() }
+        // a finally block is skipped when the job is cancelled before it starts
+        actor.invokeOnCompletion { settle() }
     }
 
     internal val job: Job
         get() = checkNotNull(scope.coroutineContext[Job])
 
-    /** メッセージを積む。部屋が閉じていれば false。 */
+    /** Whether the room has stopped. */
+    public val isClosed: Boolean
+        get() = closed
+
+    /** Offers a join. False if [RoomHandler.accepts] declined or the room is closed. */
+    public suspend fun join(
+        member: Member<D>,
+        outbound: SendChannel<E>,
+    ): Boolean {
+        val accepted = CompletableDeferred<Boolean>()
+        if (!commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess) return false
+        return accepted.await()
+    }
+
+    /** Queues a message. False if the room is closed. */
     public fun submit(
         memberId: MemberId,
         message: C,
     ): Boolean = commands.trySend(RoomCommand.Message(memberId, message)).isSuccess
 
-    /** 退室を積む。冪等。部屋が閉じていれば false。 */
+    /** Queues a leave. Idempotent. False if the room is closed. */
     public fun leave(memberId: MemberId): Boolean =
         commands.trySend(RoomCommand.Leave(memberId)).isSuccess
 
-    internal fun offerJoin(
-        member: Member<D>,
-        outbound: SendChannel<E>,
-        accepted: CompletableDeferred<Boolean>,
-    ): Boolean = commands.trySend(RoomCommand.Join(member, outbound, accepted)).isSuccess
-
     private suspend fun runActor() {
-        try {
-            for (command in commands) {
-                try {
-                    handle(command)
-                } catch (failure: Throwable) {
-                    if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
-                    throw failure
-                }
-                if (closed) break
+        for (command in commands) {
+            try {
+                handle(command)
+            } catch (failure: Throwable) {
+                if (command is RoomCommand.Join) command.accepted.completeExceptionally(failure)
+                throw failure
             }
-        } finally {
-            commands.close()
-            while (true) {
-                val pending = commands.tryReceive().getOrNull() ?: break
-                if (pending is RoomCommand.Join) pending.accepted.complete(false)
-            }
-            outbounds.values.forEach { it.close() }
-            outbounds.clear()
-            roster.clear()
-            scope.cancel()
+            if (closed) break
         }
+    }
+
+    private fun settle() {
+        closed = true
+        commands.close()
+        while (true) {
+            val pending = commands.tryReceive().getOrNull() ?: break
+            if (pending is RoomCommand.Join) pending.accepted.complete(false)
+        }
+        outbounds.values.forEach { it.close() }
+        outbounds.clear()
+        roster.clear()
+        scope.cancel()
     }
 
     private fun handle(command: RoomCommand<D, C, E>) {
@@ -164,7 +177,7 @@ public class Room<D, C, E> internal constructor(
 
         override fun scheduleTimeout(duration: Duration) {
             timer?.cancel()
-            // 発火済みの Timeout は cancel できないので世代番号で捨てる
+            // an already-fired Timeout cannot be cancelled, so discard it by generation
             phaseId += 1
             val scheduledPhaseId = phaseId
             timer =

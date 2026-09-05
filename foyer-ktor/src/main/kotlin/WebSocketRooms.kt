@@ -1,10 +1,13 @@
 package io.github.sagawebengineer.foyer.ktor
 
+import io.github.sagawebengineer.foyer.DEFAULT_OUTBOUND_BUFFER_SIZE
 import io.github.sagawebengineer.foyer.Matchmaker
 import io.github.sagawebengineer.foyer.Member
 import io.github.sagawebengineer.foyer.MemberId
+import io.github.sagawebengineer.foyer.OverflowPolicy
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.WebsocketConverterNotFoundException
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.Hook
 import io.ktor.server.application.PipelineCall
@@ -28,7 +31,7 @@ import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** `Route.intercept` が Ktor 3.5 で非推奨のため、`Pipeline.intercept` を [Hook] 経由で使う。 */
+/** `Route.intercept` is deprecated in Ktor 3.5, so reach `Pipeline.intercept` through a [Hook]. */
 private object IdentifyHook : Hook<suspend PipelineContext<Unit, PipelineCall>.() -> Unit> {
     override fun install(
         pipeline: ApplicationCallPipeline,
@@ -39,21 +42,26 @@ private object IdentifyHook : Hook<suspend PipelineContext<Unit, PipelineCall>.(
 }
 
 /**
- * [path] に WebSocket のエンドポイントを生やし、[matchmaker] が割り当てた部屋につなぐ。
+ * Serves WebSocket connections at [path], joining each one to a room from [matchmaker].
  *
- * 直列化はライブラリの担当外なので、`install(WebSockets) { contentConverter = ... }` が前提。
+ * Requires `install(WebSockets) { contentConverter = ... }`; foyer does not serialize.
+ * A `null` from [identify] is rejected with HTTP 400 before the upgrade.
  */
 public inline fun <D, reified C : Any, reified E : Any> Route.webSocketRooms(
     path: String,
     matchmaker: Matchmaker<D, C, E>,
-    configure: RoomsConfig<D>.() -> Unit,
+    overflow: OverflowPolicy = OverflowPolicy.Disconnect,
+    outboundBufferSize: Int = DEFAULT_OUTBOUND_BUFFER_SIZE,
+    noinline identify: suspend (ApplicationCall) -> D?,
 ) {
     webSocketRooms(
         path = path,
         matchmaker = matchmaker,
         clientType = typeInfo<C>(),
         eventType = typeInfo<E>(),
-        config = RoomsConfig<D>().apply(configure),
+        overflow = overflow,
+        outboundBufferSize = outboundBufferSize,
+        identify = identify,
     )
 }
 
@@ -63,17 +71,17 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
     matchmaker: Matchmaker<D, C, E>,
     clientType: TypeInfo,
     eventType: TypeInfo,
-    config: RoomsConfig<D>,
+    overflow: OverflowPolicy,
+    outboundBufferSize: Int,
+    identify: suspend (ApplicationCall) -> D?,
 ) {
-    val identifier =
-        checkNotNull(config.identifier) { "webSocketRooms には identify { ... } の指定が必要です" }
     val memberDataKey = AttributeKey<Any>("foyer.member-data.$path")
 
     route(path) {
         install(
             createRouteScopedPlugin("FoyerIdentify") {
                 on(IdentifyHook) {
-                    val data = identifier(call)
+                    val data = identify(call)
                     if (data == null) {
                         call.respond(HttpStatusCode.BadRequest)
                         finish()
@@ -89,8 +97,8 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
                 close(
                     CloseReason(
                         CloseReason.Codes.INTERNAL_ERROR,
-                        "webSocketRooms: install(WebSockets) { contentConverter = ... } が" +
-                            "設定されていません",
+                        "webSocketRooms: install(WebSockets) { contentConverter = ... } " +
+                            "is not configured.",
                     ),
                 )
                 return@webSocket
@@ -99,7 +107,7 @@ internal fun <D, C : Any, E : Any> Route.webSocketRooms(
             @Suppress("UNCHECKED_CAST")
             val data = call.attributes[memberDataKey] as D
             val member = Member(MemberId(UUID.randomUUID().toString()), data)
-            val outbound = config.overflow.createChannel<E>(config.outboundBufferSize)
+            val outbound = overflow.createChannel<E>(outboundBufferSize)
 
             val sender =
                 launch {
