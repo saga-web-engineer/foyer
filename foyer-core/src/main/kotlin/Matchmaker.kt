@@ -50,11 +50,13 @@ internal sealed interface MatchmakerCommand<D, C, E> {
  *
  * @param parentScope cancelling it stops every room
  * @param timeSource what [RoomContext.now] returns; pass `{ testScheduler.currentTime }` in tests
+ * @param closeWhenEmpty close each room once its last member leaves
  * @param newRoom must return a fresh [RoomHandler] on every call
  */
 public class Matchmaker<D, C, E>(
     parentScope: CoroutineScope,
     private val timeSource: () -> Long = System::currentTimeMillis,
+    private val closeWhenEmpty: Boolean = true,
     private val newRoom: () -> RoomHandler<D, C, E>,
 ) {
     private val scope =
@@ -157,7 +159,7 @@ public class Matchmaker<D, C, E>(
             }
         }
 
-        val room = Room(scope, newRoom(), timeSource)
+        val room = Room(scope, newRoom(), timeSource, closeWhenEmpty)
         room.job.invokeOnCompletion { commands.trySend(MatchmakerCommand.Forget(room)) }
 
         if (room.join(command.member, command.outbound)) {

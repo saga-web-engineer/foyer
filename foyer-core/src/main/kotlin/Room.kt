@@ -36,11 +36,14 @@ internal sealed interface RoomCommand<D, C, E> {
  *
  * Owns the roster, the outbound channels and the timer. Commands are handled serially,
  * so nothing here is locked.
+ *
+ * @param closeWhenEmpty close the room once its last member leaves
  */
 public class Room<D, C, E>(
     parentScope: CoroutineScope,
     private val handler: RoomHandler<D, C, E>,
     private val timeSource: () -> Long = System::currentTimeMillis,
+    private val closeWhenEmpty: Boolean = true,
 ) {
     init {
         // claim the handler before anything else is allocated
@@ -148,6 +151,7 @@ public class Room<D, C, E>(
         roster.remove(member)
         outbounds.remove(member.id)?.close()
         handler.onLeave(member)
+        if (closeWhenEmpty && roster.isEmpty()) close()
     }
 
     private fun handleTimeout(command: RoomCommand.Timeout<D, C, E>) {
@@ -193,12 +197,14 @@ public class Room<D, C, E>(
             timer = null
         }
 
-        override fun closeRoom() {
-            closed = true
-            commands.close()
-        }
+        override fun closeRoom(): Unit = close()
 
         override fun now(): Long = timeSource()
+    }
+
+    private fun close() {
+        closed = true
+        commands.close()
     }
 
     private fun deliver(
