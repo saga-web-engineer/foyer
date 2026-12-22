@@ -67,7 +67,7 @@ class ChatRoom : RoomHandler<String, Say, ChatEvent>() {
     }
 
     override fun onLeave(member: Member<String>) {
-        if (members.isEmpty()) closeRoom() else broadcast(ChatEvent.Left(member.data))
+        broadcast(ChatEvent.Left(member.data))
     }
 
     override fun onTimeout() = Unit
@@ -120,12 +120,14 @@ connection with HTTP 400.
 | `closeRoom()` | Closes the room and disconnects everyone |
 | `now()` | Returns the current time in epoch milliseconds |
 
-Four rules to follow:
+Three rules to follow:
 
 - **Never block in a hook.** One blocked room can hold up every new connection.
 - **Call these only from hooks.** From another coroutine, use `Room.submit` instead.
 - **`accepts()` must return `true` for an empty room.**
-- **Close empty rooms.** foyer does not do it for you.
+
+A room closes once its last member leaves. To keep empty rooms open, pass
+`closeWhenEmpty = false` to `Matchmaker`.
 
 ### Slow clients
 
