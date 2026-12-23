@@ -6,8 +6,6 @@ Each room runs in its own coroutine and handles one thing at a time, so you writ
 
 ## Installation
 
-> Not yet published to Maven Central.
-
 ```kotlin
 dependencies {
     implementation("io.github.saga-web-engineer:foyer-ktor:0.1.0")
